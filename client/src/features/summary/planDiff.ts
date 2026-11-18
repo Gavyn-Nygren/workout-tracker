@@ -38,7 +38,7 @@ function keptSets(entry: SessionExercise, plan: PlannedExercise): SetPrescriptio
 /**
  * Compares a finished session with its plan workout (spec 2.6: offer to save mid-workout changes
  * back to the plan). Skipping an exercise isn't a change; adding, swapping, removing, changing the
- * set count, and reordering are.
+ * sets (their count, or which ones are left), and reordering are.
  */
 export function diffAgainstPlan(session: WorkoutSession, workout: PlanWorkout, exercisesById: Map<string, Exercise>): PlanDiff {
   const name = (id: string) => exercisesById.get(id)?.name ?? 'Exercise';
@@ -55,6 +55,8 @@ export function diffAgainstPlan(session: WorkoutSession, workout: PlanWorkout, e
     }
     if (plan.exerciseId !== entry.exerciseId) changes.push(`Swapped ${name(plan.exerciseId)} for ${name(entry.exerciseId)}`);
     if (plan.sets.length !== entry.sets.length) changes.push(`${name(entry.exerciseId)}: ${plan.sets.length} → ${entry.sets.length} sets`);
+    // The same count can still hide a change: a set deleted and another added.
+    else if (!sameValue(keptSets(entry, plan), plan.sets)) changes.push(`${name(entry.exerciseId)}: sets changed`);
   }
   const kept = new Set(entries.map((e) => e.plannedExerciseId).filter(Boolean));
   for (const plan of planned) if (!kept.has(plan.id)) changes.push(`Removed ${name(plan.exerciseId)}`);

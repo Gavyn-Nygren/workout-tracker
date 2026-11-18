@@ -54,7 +54,7 @@ import {
   type UiWindow,
 } from './metrics';
 import { configForStep, DEFAULT_CONFIG, describeConfig, presetById, stepAt, totalSeconds, type RunId, type RunPreset, type SpikeConfig } from './protocol';
-import { AUTOSAVE_NAME, buildReport, reportFileName, savedReportNames, type SpikeConditions, type SpikeEvent, type SpikeRecording, type SpikeScreenSettings } from './report';
+import { AUTOSAVE_NAME, buildReport, cutShortFileName, reportFileName, savedReportNames, type SpikeConditions, type SpikeEvent, type SpikeRecording, type SpikeScreenSettings } from './report';
 import { SkeletonOverlay, type LivePose, type OverlaySettings } from './SkeletonOverlay';
 import { SpikeControls, SpikeReadout, type CalibrationReading, type OverlayChoice, type SpikeView } from './SpikePanels';
 import { useClipRecorder, type FinishedClip } from './useClipRecorder';
@@ -84,6 +84,7 @@ export type FinishedRun = { name: string; json: string; summary: RunSummary; ste
 const MIN_CONFIDENCE = 0.5;
 /** The sampler's tick is this late only when iOS suspended the app (a heavy model load takes a few seconds). */
 const SUSPENDED_GAP_MS = 10_000;
+const STALE_POSE_MS = 500;
 
 /**
  * One plugin object for the app's life. The camera thread's runtime keeps hold of whatever plugin
@@ -105,6 +106,24 @@ function unloadEngine(formPose: FormPose): void {
   } catch {
     // Nothing to free.
   }
+}
+
+/**
+ * An autosave still there when the screen opens is from a run iOS cut short (a finished or
+ * stopped run removes its own). It gets a name of its own, so the next run can't replace it.
+ */
+function keepCutShortRun(): void {
+  try {
+    const leftover = new File(Paths.document, AUTOSAVE_NAME);
+    if (leftover.exists) leftover.rename(cutShortFileName(new Date()));
+  } catch {
+    // It stays under the autosave name.
+  }
+}
+
+/** "mediapipe lite gpu", or "vision": the engine settings a load was asked for. */
+function describeEngine(config: Pick<SpikeConfig, 'engine' | 'model' | 'delegate'>): string {
+  return config.engine === 'vision' ? 'vision' : `${config.engine} ${config.model} ${config.delegate}`;
 }
 
 /** The report files saved on this phone, newest first. */
@@ -151,7 +170,10 @@ function Spike() {
   const [run, setRun] = useState<ActiveRun | null>(null);
   const runRef = useRef<ActiveRun | null>(null);
   const [lastRun, setLastRun] = useState<FinishedRun | null>(null);
-  const [savedRuns, setSavedRuns] = useState<string[]>(listSavedRuns);
+  const [savedRuns, setSavedRuns] = useState<string[]>(() => {
+    keepCutShortRun();
+    return listSavedRuns();
+  });
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [cameraRunning, setCameraRunning] = useState(false);
 
@@ -166,8 +188,9 @@ function Spike() {
   const [view, setView] = useState<SpikeView>({ elapsed: 0 });
   // The engine's load result, for the settings it was loaded with; other settings read as loading.
   const engineKey = `${effective.engine}/${effective.model}/${effective.delegate}/${orientationMode}`;
-  const [engineState, setEngineState] = useState<{ key: string; result: PoseConfigureResult } | null>(null);
-  const engine = engineState && engineState.key === engineKey ? engineState.result : null;
+  const [engineState, setEngineState] = useState<{ key: string; pose: boolean; result: PoseConfigureResult } | null>(null);
+  // Turning pose detection off frees the model, so a result from before that isn't the engine's state.
+  const engine = engineState && engineState.key === engineKey && engineState.pose === effective.pose ? engineState.result : null;
   const [session, setSession] = useState<Record<string, string | number | boolean | null>>({});
   const [calibration, setCalibration] = useState<CalibrationReading | null>(null);
   const [angles, setAngles] = useState<{ side: Side; angles: JointAngles } | null>(null);
@@ -336,12 +359,13 @@ function Spike() {
     if (!effective.pose) {
       // The pose-off baseline shouldn't carry a loaded model.
       unloadEngine(formPose);
-      return;
+      const timer = setTimeout(() => setEngineState(null), 0);
+      return () => clearTimeout(timer);
     }
     const timer = setTimeout(() => {
       const result = formPose.configure({ engine: effective.engine, model: effective.model, delegate: effective.delegate, orientationMode, minConfidence: MIN_CONFIDENCE });
       configuredAt.current = formPose.hostTimeMs;
-      setEngineState({ key: engineKey, result });
+      setEngineState({ key: engineKey, pose: true, result });
       if (!result.ok) setProblem(result.error ?? 'The engine failed to load');
       logEvent('engine', `${effective.engine} ${effective.model} ${effective.delegate} → ${result.ok ? `${result.delegateActive}, ${Math.round(result.loadMs)} ms` : result.error}`);
     }, 0);
@@ -427,7 +451,7 @@ function Spike() {
         device: { modelId: Device.modelId ?? null, modelName: Device.modelName ?? null, osVersion: Device.osVersion ?? null, formSupported: isFormAnalysisSupported() },
         conditions: latest.current.conditions,
         config: active.base,
-        engine: latest.current.effective.pose && latest.current.engine ? latest.current.engine : null,
+        engine: latest.current.effective.pose && latest.current.engine ? { asked: describeEngine(latest.current.effective), ...latest.current.engine } : null,
         screen: screenSettings(),
         session: latest.current.session,
         events: active.events,
@@ -491,8 +515,8 @@ function Spike() {
       };
       active.events.push({ t: 0, kind: 'step', detail: preset.steps[0].label });
       // The engine as it stands: a run with the same settings doesn't reload it, so nothing else would say.
-      if (configForStep(config, preset.steps[0]).pose && engine) {
-        active.events.push({ t: 0, kind: 'engine', detail: `Already loaded: ${engine.ok ? `${config.engine} ${config.model} on ${engine.delegateActive}` : `failed, ${engine.error ?? 'unknown error'}`}` });
+      if (config.pose && configForStep(config, preset.steps[0]).pose && engine) {
+        active.events.push({ t: 0, kind: 'engine', detail: `Already loaded: ${engine.ok ? `${describeEngine(config)} → ${engine.delegateActive}` : `failed, ${engine.error ?? 'unknown error'}`}` });
       }
       // Numbers measured before the run began stay out of it.
       pendingCam.current = undefined;
@@ -622,7 +646,8 @@ function Spike() {
   useEffect(() => {
     const timer = setInterval(() => {
       const p = pose.get();
-      if (!p || !p.found) {
+      // An old pose is from a camera that has since stopped: a frame in flight can land after the clear.
+      if (!p || !p.found || Date.now() - p.writtenAt > STALE_POSE_MS) {
         setAngles(null);
         return;
       }
@@ -699,7 +724,11 @@ function Spike() {
         orientationSource="device"
         onSessionConfigSelected={onSessionConfigSelected}
         onStarted={() => setCameraRunning(true)}
-        onStopped={() => setCameraRunning(false)}
+        onStopped={() => {
+          setCameraRunning(false);
+          // The last frames can arrive after the camera was asked to stop; none follows this.
+          pose.set(null);
+        }}
         onError={(e) => {
           setProblem(e.message);
           logEvent('error', `Camera: ${e.message}`);

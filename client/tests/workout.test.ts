@@ -387,7 +387,40 @@ describe('what Finish asks (spec 2.6)', () => {
   });
 });
 
+describe('tapping PREVIOUS when one set is a drop set and the other assisted', () => {
+  const pullUp = exercisesById.get(PULL_UP);
+  const done = (patch: Partial<LoggedSet>) => set({ completedAt: '2026-10-15T10:00:00.000Z', ...patch });
+
+  test('a drop set stays a drop set and takes only the reps', () => {
+    const drop = set({ kind: 'drop', addedLoadKg: 5 });
+    assert.deepEqual(copyOfPrevious(drop, done({ kind: 'assisted', assistanceKg: 20, reps: 6 }), pullUp), { reps: 6 });
+  });
+
+  test('an assisted set keeps its kind and its typed assistance when last time was a drop set', () => {
+    const assisted = set({ kind: 'assisted', assistanceKg: 20 });
+    const patch = copyOfPrevious(assisted, done({ kind: 'drop', reps: 5 }), pullUp);
+    assert.deepEqual(patch, { reps: 5 });
+    const after = setsOf(edit(open(workoutOn(TODAY, [[PULL_UP, [assisted]]], 'in_progress')), assisted.id, patch!))[0];
+    assert.deepEqual([after.kind, after.assistanceKg, after.reps], ['assisted', 20, 5]);
+  });
+
+  test('normal and assisted still swap', () => {
+    assert.deepEqual(copyOfPrevious(set(), done({ kind: 'assisted', assistanceKg: 20, reps: 6 }), pullUp), { kind: 'assisted', assistanceKg: 20, reps: 6 });
+  });
+});
+
 describe('a checked set that lost its numbers (spec 2.6)', () => {
+  test('a reopened workout’s untouched sets are never asked about, even if the exercise changed since', () => {
+    // A reps-only set logged while the exercise counted bodyweight; it no longer does.
+    const logged = workoutOn(TODAY, [['custom_dip', [lifted(TODAY, 0, 8, 1, { id: 'old', loadKg: undefined }), lifted(TODAY, 0, 6, 2, { id: 'old2', loadKg: undefined })]]]);
+    const reopened = open(sessionForReopen(logged), 'reopen');
+    const nowWeighted = new Map([['custom_dip', { isBodyweight: false }]]);
+    assert.equal(unfilledDoneSet(reopened.session, nowWeighted), null, 'as logged: Finish goes through');
+    // A set edited in this sitting is checked as usual.
+    const edited = edit(reopened, 'old2', { reps: 7 });
+    assert.deepEqual([unfilledDoneSet(edited!.session, nowWeighted)?.set.id, unfilledDoneSet(edited!.session, nowWeighted)?.missing], ['old2', 'load']);
+  });
+
   const checked = () => open(workoutOn(TODAY, [[SQUAT, [lifted(TODAY, 100, 5, 1, { id: 'a' }), lifted(TODAY, 100, 5, 2, { id: 'b' }), set({ id: 'c' })]], [PULL_UP, [lifted(TODAY, 0, 8, 3, { id: 'p', loadKg: undefined })]]], 'in_progress'));
   const unfilled = (workout: ActiveWorkout | null) => unfilledDoneSet(workout!.session, exercisesById);
 

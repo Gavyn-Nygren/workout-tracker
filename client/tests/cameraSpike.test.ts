@@ -28,7 +28,7 @@ import {
   type SpikeSample,
 } from '../src/features/form/spike/metrics';
 import { configForStep, DEFAULT_CONFIG, describeConfig, formatDuration, presetById, RUN_PRESETS, stepAt, totalSeconds } from '../src/features/form/spike/protocol';
-import { AUTOSAVE_NAME, buildReport, REPORT_SCHEMA, reportFileName, savedReportNames } from '../src/features/form/spike/report';
+import { AUTOSAVE_NAME, buildReport, cutShortFileName, isCutShort, REPORT_SCHEMA, reportFileName, savedReportNames } from '../src/features/form/spike/report';
 
 describe('percentiles', () => {
   test('nearest rank, ignoring NaN', () => {
@@ -373,9 +373,17 @@ describe('export', () => {
 
   test('the engine that really ran is in the file', () => {
     assert.equal(buildReport(input).engine, null);
-    const report = buildReport({ ...input, engine: { ok: true, delegateActive: 'cpu', loadMs: 412 } });
+    const report = buildReport({ ...input, engine: { asked: 'mediapipe lite gpu', ok: true, delegateActive: 'cpu', loadMs: 412 } });
     assert.equal(report.config.delegate, 'gpu');
     assert.equal(report.engine?.delegateActive, 'cpu');
+    assert.equal(report.engine?.asked, 'mediapipe lite gpu', 'which engine it was, since a run can change engines');
+  });
+
+  test('a run iOS cut short is kept under its own name, and still listed', () => {
+    const kept = cutShortFileName(new Date(2026, 10, 19, 14, 5));
+    assert.equal(kept, 'g42-cutshort-2026-11-19-1405.json');
+    assert.ok(isCutShort(kept) && isCutShort(AUTOSAVE_NAME) && !isCutShort('g42-R2-2026-11-19-1405.json'));
+    assert.deepEqual(savedReportNames(['g42-R0-2026-11-20-0900.json', kept]), ['g42-R0-2026-11-20-0900.json', kept]);
   });
 
   test('saved report files: only ours, newest first, a leftover autosave on top', () => {

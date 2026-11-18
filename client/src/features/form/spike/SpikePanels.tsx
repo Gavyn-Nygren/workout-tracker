@@ -9,7 +9,7 @@ import type { PointSpace } from '../pose/overlayTransform';
 import type { OverlaySettings } from './SkeletonOverlay';
 import { batteryDrain, clockLooksRight, thermalName, totalDrops, worstThermal, type BatteryReading, type CameraSecond, type PerfReading, type RunSummary, type SpikeSample, type UiSecond } from './metrics';
 import { describeConfig, formatDuration, RUN_PRESETS, totalSeconds, type RunId, type SpikeConfig } from './protocol';
-import { AUTOSAVE_NAME, type SpikeConditions } from './report';
+import { isCutShort, type SpikeConditions } from './report';
 import type { ActiveRun, FinishedRun } from './CameraSpike';
 import type { FinishedClip } from './useClipRecorder';
 
@@ -225,7 +225,7 @@ export function SpikeControls(props: {
             earlier.slice(0, SAVED_SHOWN).map((name) => (
               <View key={name} style={styles.lastRun}>
                 <AppText variant="caption" numeric style={styles.flex}>
-                  {name === AUTOSAVE_NAME ? `${name} (a run cut short when the app closed)` : name}
+                  {isCutShort(name) ? `${name} (a run cut short when the app closed)` : name}
                 </AppText>
                 <Button title="Export" size="sm" variant="secondary" icon="square.and.arrow.up" accessibilityLabel={`Export ${name}`} onPress={() => props.onExportSaved(name)} />
               </View>

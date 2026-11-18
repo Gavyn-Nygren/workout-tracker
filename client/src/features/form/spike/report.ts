@@ -16,8 +16,11 @@ export type SpikeRecording = { t: number; seconds: number; bytes: number; codec:
 /** The overlay and orientation choices on the screen, so a run's numbers can be tied to them. */
 export type SpikeScreenSettings = { orientationMode: string; points: string; swapQuarterTurns: boolean; flipMirror: boolean; fit: string };
 
-/** How the pose engine loaded. `config` holds what was asked for; this is what ran. */
-export type SpikeEngineState = { ok: boolean; delegateActive: string; loadMs: number; error?: string };
+/**
+ * The pose engine as loaded when the report was saved: which one was asked for (`asked`, the
+ * run's last step in a run that changes engines) and what it ran on. Each load is also an event.
+ */
+export type SpikeEngineState = { asked?: string; ok: boolean; delegateActive: string; loadMs: number; error?: string };
 
 export type SpikeDevice = { modelId: string | null; modelName: string | null; osVersion: string | null; formSupported: boolean };
 
@@ -92,7 +95,7 @@ export function buildReport(input: SpikeReportInput): SpikeReport {
 }
 
 /** "g42-R2-2026-11-09-1405.json", in the phone's local time. */
-export function reportFileName(createdAt: Date, presetId: RunId | 'manual'): string {
+export function reportFileName(createdAt: Date, presetId: RunId | 'manual' | 'cutshort'): string {
   const two = (n: number) => String(n).padStart(2, '0');
   const date = `${createdAt.getFullYear()}-${two(createdAt.getMonth() + 1)}-${two(createdAt.getDate())}`;
   return `g42-${presetId}-${date}-${two(createdAt.getHours())}${two(createdAt.getMinutes())}.json`;
@@ -100,6 +103,18 @@ export function reportFileName(createdAt: Date, presetId: RunId | 'manual'): str
 
 /** The run in progress saves itself under this name; a finished or stopped run removes it. */
 export const AUTOSAVE_NAME = 'g42-autosave.json';
+
+/**
+ * The name an autosave left by a run iOS cut short is kept under, so the next run's autosave
+ * doesn't replace it: "g42-cutshort-2026-11-09-1405.json", from when it was found.
+ */
+export function cutShortFileName(foundAt: Date): string {
+  return reportFileName(foundAt, 'cutshort');
+}
+
+export function isCutShort(name: string): boolean {
+  return name === AUTOSAVE_NAME || name.startsWith('g42-cutshort-');
+}
 
 /**
  * The spike's report files among a folder's file names, newest first by the date in the name.

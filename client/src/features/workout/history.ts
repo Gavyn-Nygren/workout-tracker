@@ -173,8 +173,10 @@ export function previousSets(entry: SessionExercise, last: SessionExercise | und
 /**
  * What tapping PREVIOUS copies into a set: last time's weight and reps, or its hold time. The
  * weight stays in the field it was logged in last time. When that isn't this set's field (one was
- * assisted, the other not), the set takes last time's kind too, so assistance never becomes added
- * weight. Null when only one of the two is a timed hold: they share nothing to copy.
+ * assisted, the other not), a normal or assisted set takes last time's kind too, so assistance
+ * never becomes added weight. A drop set keeps its kind and takes only the reps, as does any set
+ * when last time's was a drop set. Null when only one of the two is a timed hold: they share
+ * nothing to copy.
  */
 export function copyOfPrevious(set: LoggedSet, previous: LoggedSet, exercise: Pick<Exercise, 'isBodyweight'> | undefined): Partial<LoggedSet> | null {
   const isHold = set.kind === 'timed_hold';
@@ -182,7 +184,9 @@ export function copyOfPrevious(set: LoggedSet, previous: LoggedSet, exercise: Pi
   if (isHold) return { durationSec: previous.durationSec };
   const field = loadField(exercise, previous.kind);
   const values: Partial<LoggedSet> = { [field]: previous[field], reps: previous.reps };
-  return field === loadField(exercise, set.kind) ? values : { kind: previous.kind, ...values };
+  if (field === loadField(exercise, set.kind)) return values;
+  const swaps = (kind: LoggedSet['kind']) => kind === 'normal' || kind === 'assisted';
+  return swaps(set.kind) && swaps(previous.kind) ? { kind: previous.kind, ...values } : { reps: previous.reps };
 }
 
 /** Same exercise, type, and (for reps at a weight) load, in the 0.05 kg steps records use. */

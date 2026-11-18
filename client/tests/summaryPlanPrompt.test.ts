@@ -227,7 +227,22 @@ describe('summary: the sets "Update plan" saves', () => {
       { type: 'addSet', entryId: benchOf(s).id },
     ]);
     const workout = (await repo.listPlans())[0].workouts[0];
-    assert.deepEqual(savedBench(diffAgainstPlan(await finishAndRead(changed), workout, exercisesById).blocks), [WORK, WORK, WORK]);
+    const read = await finishAndRead(changed);
+    assert.deepEqual(savedBench(diffAgainstPlan(read, workout, exercisesById).blocks), [WORK, WORK, WORK]);
+    // The count is the same, so the change is named: the prompt never saves a change it didn't list.
+    const prompt = await promptFor(read);
+    assert.deepEqual(prompt?.changes, [`${nameOf('ex_bench_press')}: sets changed`]);
+    assert.deepEqual(savedBench(prompt?.blocks), [WORK, WORK, WORK]);
+  });
+
+  test('a set deleted and the same kind added back is no change', async () => {
+    await benchSets([WORK, WORK, WORK]);
+    const session = await start(MONDAY);
+    const changed = during(session, (s) => [
+      { type: 'removeSet', entryId: benchOf(s).id, setId: benchOf(s).sets[1].id },
+      { type: 'addSet', entryId: benchOf(s).id },
+    ]);
+    assert.equal(await promptFor(await finishAndRead(changed)), undefined);
   });
 
   test('sets that were not touched keep their prescriptions, whatever else changed', async () => {

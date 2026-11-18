@@ -504,7 +504,7 @@ Everything works on one phone, offline, with no server.
   - *The clip recorder stopped for good after a recording error. It now restarts, waits for the video output to connect, and never leaves a stray recording.*
   - *Summaries left the R3 rests in the overlay and CPU figures. Rests are out now, seconds that straddle an engine load are skipped, and each step gets its own summary (R1's engines).*
   - *Apple Vision now stays on the same person instead of taking whichever result comes first.*
-- [x] A second whole-codebase bug review before the phone runs (owner's request, 2026-11-17): ten reviewers, one per area, then each finding checked against the code before its fix. 40 findings (5 medium, 35 low, none severe), all real, all fixed with tests (1825 passing). No fix needs a new build.
+- [x] A second whole-codebase bug review before the phone runs (owner's request, 2026-11-17): ten reviewers, one per area, then each finding checked against the code before its fix. 40 findings (5 medium, 35 low, none severe), all real, all fixed with tests. No fix needs a new build.
   - *Camera spike:*
     - *A run saved on close, by autosave, or left unexported couldn't be exported. Saved runs are now listed on the screen, each with Export.*
     - *Camera seconds were filed under the wrong step: the pose-off baseline (R4) reported pose-on CPU, and R3's rests reported frame rates. Each sample now records whether the camera was meant to be on, seconds that began before their step are skipped, and a run's last second is kept.*
@@ -522,6 +522,7 @@ Everything works on one phone, offline, with no server.
     - *Finish said "All sets logged" with an exercise skipped, a checked set could be saved with no reps, and the workout sheet flashed "No workout in progress" while closing.*
     - *Smaller ones: onboarding double taps, VoiceOver reading units twice, a nameless new account greeted by the last one's name, the superset round rest reset to 1:30, "1 weeks", a 5 kg default step on bodyweight exercises, exercise history repeating a month header, and the Bodyweight header keeping a VoiceOver-picked weigh-in.*
     - *Screens now read link params through one hook, `useRouteParams`, and a test keeps it that way: a link with a repeated key crashed the workout summary and showed "not found" elsewhere.*
+  - *The fixes were then checked by four more reviewers. They found seven small slips, all fixed (1831 tests): a set change that kept the set count wasn't listed in "Update your plan?"; PREVIOUS could turn a drop set into an assisted one; Finish could be blocked by an old set in a reopened workout; and in the spike, a run cut short could be overwritten by the next run, a stale skeleton or angle line could linger after the camera stopped, and two report labels could mislead.*
   - *Left as they are: a reopened workout that is also the one being progressed from (no realistic case found), un-checking a set leaves its rest running (the spec doesn't say), and two more lint notes of a kind the Bodyweight screen already had.*
   - *Expo has published patch updates for 18 SDK 58 packages since build 2. They change native code, so they wait for the next build.*
 - [x] Owner: Tracker Dev build 2 is made and installed (2026-11-17).

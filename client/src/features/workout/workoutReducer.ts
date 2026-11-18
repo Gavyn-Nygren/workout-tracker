@@ -232,15 +232,22 @@ export function finishPrompt(session: WorkoutSession): FinishPrompt {
 /**
  * The first checked set that no longer has what a logged set needs (spec 2.6), such as reps
  * cleared after the check. Finish asks for it rather than saving a done set with no numbers.
+ * In a reopened workout, a set left as it was logged is never asked about: it was complete then,
+ * even if its exercise's "Counts bodyweight" setting has changed since.
  */
 export function unfilledDoneSet(
   session: WorkoutSession,
   exercisesById: ReadonlyMap<string, Pick<Exercise, 'isBodyweight'>>,
 ): { entry: SessionExercise; set: LoggedSet; missing: 'duration' | 'load' | 'reps' } | null {
+  const logged = new Map((session.beforeReopen?.blocks ?? []).flatMap((b) => b.exercises.flatMap((e) => e.sets)).map((s) => [s.id, s]));
+  const asLogged = (set: LoggedSet) => {
+    const was = logged.get(set.id);
+    return was !== undefined && was.kind === set.kind && was.reps === set.reps && was.loadKg === set.loadKg && was.durationSec === set.durationSec;
+  };
   for (const block of session.blocks) {
     for (const entry of block.exercises) {
       for (const set of entry.sets) {
-        const missing = set.completedAt ? missingForCompletion(set, exercisesById.get(entry.exerciseId)) : null;
+        const missing = set.completedAt && !asLogged(set) ? missingForCompletion(set, exercisesById.get(entry.exerciseId)) : null;
         if (missing) return { entry, set, missing };
       }
     }
