@@ -1,4 +1,5 @@
 import { createLocalStore } from '@/lib/localStore';
+import { nameAfterSignIn } from './sessionName';
 
 export type AuthMethod = 'apple' | 'email';
 
@@ -27,7 +28,7 @@ export function signIn(method: AuthMethod, profile: { name?: string; email?: str
     ...s,
     signedIn: true,
     method,
-    name: profile.name || s.name,
+    name: nameAfterSignIn(s.name, profile),
     email: profile.email ?? s.email,
     // New accounts go through onboarding; returning ones keep what they had.
     onboarded: profile.isNewAccount ? false : s.onboarded,

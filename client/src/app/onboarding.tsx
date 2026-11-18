@@ -21,11 +21,12 @@ import {
   continueStep,
   DAYS_DRAFT,
   emptyAnswers,
-  heightLabel,
   heightProblem,
   heightUnit,
+  isDoubleTap,
   ONBOARDING_STEPS,
   skipStep,
+  weightTitle,
 } from '@/features/onboarding/draft';
 import { recommendTemplates, type RecommendationPick } from '@/features/onboarding/recommend';
 import { COPY, FULL_GYM } from '@/features/onboarding/rules';
@@ -116,6 +117,13 @@ export default function OnboardingScreen() {
     return () => clearTimeout(t);
   }, [step, phase]);
 
+  // When the step on screen appeared: its Continue and Skip ignore the second tap of a double tap.
+  const shownAt = useRef(0);
+  useEffect(() => {
+    shownAt.current = Date.now();
+  }, [step, phase]);
+  const doubleTap = () => isDoubleTap(Date.now(), shownAt.current);
+
   const results = useMemo(() => recommendTemplates(templates ?? [], answers), [templates, answers]);
 
   /** Moves to the next question, or to the plans once the last one is answered or skipped. */
@@ -128,8 +136,12 @@ export default function OnboardingScreen() {
     onboardingAnswers.set(next);
     setPhase('recommend');
   };
-  const continueQuestion = () => advance(continueStep(answers, STEPS[step], { days: daysDraft, height: heightDraft, units }));
+  const continueQuestion = () => {
+    if (doubleTap()) return;
+    advance(continueStep(answers, STEPS[step], { days: daysDraft, height: heightDraft, units }));
+  };
   const skipQuestion = () => {
+    if (doubleTap()) return;
     const current = STEPS[step];
     // Skipped means unanswered, so the drafts go back to where they start too.
     if (current === 'days') setDaysDraft(DAYS_DRAFT);
@@ -147,7 +159,11 @@ export default function OnboardingScreen() {
   };
   // Skipping setup still offers the tour; skipping from there finishes. Answers given so far
   // aren't saved.
-  const skipSetup = () => (phase === 'tour' ? completeOnboarding() : setPhase('tour'));
+  const skipSetup = () => {
+    if (doubleTap()) return;
+    if (phase === 'tour') completeOnboarding();
+    else setPhase('tour');
+  };
 
   const startPick = ({ template, option }: RecommendationPick) => {
     if (starting.current || savePlan.isPending) return;
@@ -230,7 +246,7 @@ export default function OnboardingScreen() {
           {phase === 'weight' && (
             <Question
               titleRef={titleRef}
-              title={`Welcome, ${name}. What do you weigh?`}
+              title={weightTitle(name)}
               subtitle="Pull-ups, dips, and other bodyweight exercises count your bodyweight in their load. You can update it any time in Profile."
             >
               <Card>
@@ -239,7 +255,7 @@ export default function OnboardingScreen() {
                     Bodyweight
                   </AppText>
                   <NumberField
-                    label={`Bodyweight in ${units === 'imperial' ? 'pounds' : 'kilograms'}`}
+                    label="Bodyweight"
                     value={weight}
                     onChange={setWeight}
                     unit={units === 'imperial' ? 'lb' : 'kg'}
@@ -326,7 +342,7 @@ export default function OnboardingScreen() {
                     </AppText>
                     {/* In the units setting (cm with kilograms); stored in inches. */}
                     <NumberField
-                      label={heightLabel(units)}
+                      label="Height"
                       value={heightDraft}
                       onChange={setHeightDraft}
                       unit={heightUnit(units)}
@@ -475,7 +491,7 @@ export default function OnboardingScreen() {
                   setTimeout(() => router.push({ pathname: '/tutorial', params: { from: TOUR_FROM_ONBOARDING } }), 150);
                 }}
               />
-              <Button title="Skip, take me to the app" variant="ghost" onPress={completeOnboarding} style={styles.centerSelf} />
+              <Button title="Skip, take me to the app" variant="ghost" onPress={skipSetup} style={styles.centerSelf} />
             </>
           )}
         </View>

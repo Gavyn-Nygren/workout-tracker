@@ -1,5 +1,5 @@
 import type { SFSymbol } from 'expo-symbols';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActionSheetIOS, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,6 +11,7 @@ import { localDateOf } from '@/data/dates';
 import { succeeded, useDeleteFormReport, useDeleteRecordingVideo, useExercises, useFormReport, useFormReports, useGoals, usePreferences, useSessions } from '@/data/hooks';
 import { defaultPreferences } from '@/data/preferences';
 import type { FormReport, Joint, Observation } from '@/data/types';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { formatLoad, formatShortDate } from '@/lib/format';
 import { formTrend, reportAngle } from '@/features/home/goals';
 import { goalReachedMessage, goalsReachedByFormReport } from '@/features/summary/goalsReached';
@@ -31,7 +32,7 @@ const average = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / x
  * recordings, never with an "ideal" (spec 2.8), and never diagnoses or prescribes.
  */
 export default function FormReportScreen() {
-  const { id, sample } = useLocalSearchParams<{ id: string; sample?: string }>();
+  const { id = '', sample } = useRouteParams<'id' | 'sample'>();
   const { colors, scheme } = useAppTheme();
   const insets = useSafeAreaInsets();
   const { large } = useTextScale();

@@ -1,4 +1,4 @@
-import type { Exercise, Plan, PlannedBlock, PlannedExercise, PlanWorkout, ScheduledOccurrence, SetPrescription, WorkoutSession } from '@/data/types';
+import type { Exercise, LoggedSet, Plan, PlannedBlock, PlannedExercise, PlanWorkout, ScheduledOccurrence, SessionExercise, SetPrescription, WorkoutSession } from '@/data/types';
 import { newId } from '@/lib/id';
 
 export type PlanDiff = {
@@ -7,6 +7,33 @@ export type PlanDiff = {
   /** The plan workout rebuilt from this session's structure, ready to save back to the plan. */
   blocks: PlannedBlock[];
 };
+
+/** A set added during the workout: the prescription it copied, as a normal set if that was a drop set. */
+function addedSet(set: LoggedSet, copied: SetPrescription): SetPrescription {
+  return { ...copied, kind: copied.kind === 'drop' ? 'normal' : copied.kind, modifiers: [...set.modifiers] };
+}
+
+/**
+ * A kept exercise's prescriptions: the plan's, for the sets the workout ended with. Each set
+ * carries the prescription it was built from (`target`), so it's matched to its own plan set, in
+ * order: deleting the warm-up drops the warm-up, not the last set. A set added during the workout
+ * copied a working set's target (workoutReducer nextSet), so no plan set is left for it. A set
+ * whose target isn't in the plan (an older save, or a repeat after the plan was edited) takes the
+ * next plan set by position.
+ */
+function keptSets(entry: SessionExercise, plan: PlannedExercise): SetPrescription[] {
+  let next = 0;
+  return entry.sets.map((set) => {
+    const { target } = set;
+    const own = target ? plan.sets.findIndex((p, i) => i >= next && sameValue(p, target)) : -1;
+    if (own >= 0) {
+      next = own + 1;
+      return plan.sets[own];
+    }
+    if (target && plan.sets.some((p) => sameValue(p, target))) return addedSet(set, target);
+    return plan.sets[next] ? plan.sets[next++] : addedSet(set, plan.sets[plan.sets.length - 1] ?? { kind: 'normal', modifiers: [] });
+  });
+}
 
 /**
  * Compares a finished session with its plan workout (spec 2.6: offer to save mid-workout changes
@@ -38,16 +65,12 @@ export function diffAgainstPlan(session: WorkoutSession, workout: PlanWorkout, e
 
   const blocks: PlannedBlock[] = session.blocks.map((block) => ({
     id: newId('pb'),
-    type: block.type,
-    roundRestSec: block.roundRestSec,
-    transitionRestSec: block.transitionRestSec,
+    // A superset or circuit left with one exercise is a single, as in the plan editor (planEdits removeExercise).
+    ...(block.exercises.length > 1 ? { type: block.type, roundRestSec: block.roundRestSec, transitionRestSec: block.transitionRestSec } : { type: 'single' as const }),
     exercises: block.exercises.map((entry): PlannedExercise => {
       const plan = entry.plannedExerciseId ? plannedById.get(entry.plannedExerciseId) : undefined;
-      if (plan) {
-        // Keep the plan's prescriptions; extend with copies of the last one, or trim.
-        const sets: SetPrescription[] = entry.sets.map((_, i) => plan.sets[i] ?? plan.sets[plan.sets.length - 1] ?? { kind: 'normal', modifiers: [] });
-        return { ...plan, exerciseId: entry.exerciseId, sets };
-      }
+      // Keep the plan's prescriptions for the sets that are left.
+      if (plan) return { ...plan, exerciseId: entry.exerciseId, sets: keptSets(entry, plan) };
       // New exercise: prescribe what was done.
       return {
         id: newId('pe'),
@@ -89,6 +112,18 @@ export function planPromptFor(
   if (!builtWorkout || !sameValue(builtWorkout.blocks, workout.blocks)) return undefined;
   const diff = diffAgainstPlan(session, workout, exercisesById);
   return diff.changes.length ? { ...diff, plan, workout } : undefined;
+}
+
+/**
+ * The plan name a workout's summary shows. A deleted plan's logged workout keeps the name from the
+ * plan's saved version (spec 2.5): the one the workout was built from, else the latest, as on Today.
+ */
+export function planNameFor(session: Pick<WorkoutSession, 'planId' | 'planVersion'>, plans: readonly Plan[], planVersions: readonly Plan[]): string | undefined {
+  if (!session.planId) return undefined;
+  const plan = plans.find((p) => p.id === session.planId);
+  if (plan) return plan.name;
+  const saved = planVersions.filter((p) => p.id === session.planId).sort((a, b) => b.version - a.version);
+  return (saved.find((p) => p.version === session.planVersion) ?? saved[0])?.name;
 }
 
 /** Deep equality for stored JSON: key order doesn't matter, and an undefined key is a missing one. */

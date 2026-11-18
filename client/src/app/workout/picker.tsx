@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText, NotFoundState, Skeleton } from '@/components/ui';
@@ -6,13 +6,14 @@ import { useExercises } from '@/data/hooks';
 import type { Exercise } from '@/data/types';
 import { ExerciseList } from '@/features/exercises/ExerciseList';
 import { useActiveWorkout } from '@/features/workout/ActiveWorkoutProvider';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 
 /** Add an exercise to the active workout, or swap one (swaps suggest similar exercises first). */
 export default function WorkoutExercisePicker() {
   const { colors } = useAppTheme();
-  const { mode, entry: entryId } = useLocalSearchParams<{ mode: 'add' | 'swap'; entry?: string }>();
+  const { mode, entry: entryId } = useRouteParams<'mode' | 'entry'>();
   const { workout, exercisesById, dispatch } = useActiveWorkout();
   // Same query the active workout reads its exercises from; here for its loading and error state.
   const exercises = useExercises();

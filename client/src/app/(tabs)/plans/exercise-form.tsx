@@ -1,13 +1,16 @@
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { useState } from 'react';
 import { AccessibilityInfo, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText, Button, Card, Chip, ErrorState, ListRow, NotFoundState, SectionHeader, SegmentedControl, Skeleton, TextField, Toggle, useToast } from '@/components/ui';
-import { succeeded, useExercises, useSaveExercise } from '@/data/hooks';
+import { succeeded, useExercises, usePreferences, useSaveExercise } from '@/data/hooks';
+import { defaultPreferences } from '@/data/preferences';
 import type { Equipment, Exercise, MuscleGroup } from '@/data/types';
 import { EQUIPMENT_LABEL, MUSCLE_LABEL } from '@/features/exercises/ExerciseList';
 import { exerciseMatches } from '@/features/exercises/search';
-import { customExercise } from '@/features/plans/customExercise';
+import { customExercise, editableExercise } from '@/features/plans/customExercise';
+import { formatClock } from '@/hooks/useNow';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { radius, spacing } from '@/theme/tokens';
 import { readable, useTextScale } from '@/theme/layout';
 
@@ -19,7 +22,7 @@ const MUSCLES = Object.keys(MUSCLE_LABEL) as MuscleGroup[];
  * groups its stats with the built-in one and makes it eligible for form analysis.
  */
 export default function ExerciseFormScreen() {
-  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { id } = useRouteParams<'id'>();
   const exercises = useExercises();
   if (exercises.error) return <ErrorState fill title="Couldn't load your exercises" onRetry={() => exercises.refetch()} />;
   // Wait for the library so editing starts from the saved values, not blanks.
@@ -30,8 +33,8 @@ export default function ExerciseFormScreen() {
       </View>
     );
   }
-  const existing = id ? exercises.data?.find((e) => e.id === id) : undefined;
-  // An id that doesn't match must not quietly open a blank "New exercise" form.
+  const existing = id ? editableExercise(exercises.data ?? [], id) : undefined;
+  // An id that doesn't match (or is a built-in's) must not quietly open a blank "New exercise" form.
   if (id && !existing) return <NotFoundState thing="Exercise" icon="dumbbell" />;
   return <ExerciseForm exercises={exercises.data ?? []} existing={existing} />;
 }
@@ -41,6 +44,7 @@ function ExerciseForm({ exercises, existing }: { exercises: Exercise[]; existing
   const { large } = useTextScale();
   const toast = useToast();
   const saveExercise = useSaveExercise();
+  const rests = (usePreferences().data ?? defaultPreferences).restDefaultsSec;
 
   const [name, setName] = useState(existing?.name ?? '');
   const [equipment, setEquipment] = useState<Equipment | undefined>(existing?.equipment);
@@ -158,7 +162,7 @@ function ExerciseForm({ exercises, existing }: { exercises: Exercise[]; existing
             onChange={setCategory}
           />
           <AppText variant="footnote" tone="secondary" style={styles.hint}>
-            Sets the default rest: 3:00 for compound, 1:30 for isolation.
+            {`Sets the default rest: ${formatClock(rests.compound)} for compound, ${formatClock(rests.isolation)} for isolation.`}
           </AppText>
           <Card padding="none">
             <ListRow

@@ -1,4 +1,4 @@
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ListRenderItem, type ListViewToken } from 'react-native';
 
@@ -16,6 +16,7 @@ import { formatMetric, valueTicks } from '@/features/progress/progressFormat';
 import type { SavedGraph } from '@/features/progress/progressPrefs';
 import { CHANGE_DAYS, changeSince, exerciseLogs, loggedSpan, metricPoints, metricShort, rangeStart, toDisplay, type ExerciseLog, type Metric, type Point } from '@/features/progress/series';
 import { rangeStore, useProgressPrefs } from '@/features/progress/useProgressPrefs';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { readable, useTextScale } from '@/theme/layout';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
@@ -60,7 +61,7 @@ function useGraphData() {
  * opened from Key exercises or History it shows one exercise, with chips for the metrics that fit it.
  */
 export default function GraphScreen() {
-  const params = useLocalSearchParams<{ graph?: string; exercise?: string; metric?: string }>();
+  const params = useRouteParams<'graph' | 'exercise' | 'metric'>();
   const { colors, scheme } = useAppTheme();
   const toast = useToast();
   const data = useGraphData();

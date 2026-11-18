@@ -478,7 +478,14 @@ describe('notification sync on a real database', () => {
     assert.equal(env.ios.title(reminder('2026-11-09')), 'Squat Day and Calves & Core today');
     assert.equal(env.ios.title(missed(YESTERDAY)), 'You missed Upper A yesterday', 'a past workout keeps the version it was scheduled with');
 
-    // A workout's exercises changed (updatePlanWorkout, also through commitPlan): same names, nothing re-sent.
+    // A workout's exercises changed (updatePlanWorkout, also through commitPlan). Its time estimate
+    // follows its sets, so only the reminders that named the old minutes are sent again.
+    env.ios.calls.length = 0;
+    await env.repo.updatePlanWorkout('p1', 'b', []);
+    await env.settled();
+    assert.deepEqual(env.ios.calls, ['2026-11-04', '2026-11-08', '2026-11-11', '2026-11-15'].map((date) => `schedule ${reminder(date)}`));
+    assert.ok(!env.ios.body(reminder('2026-11-04'))?.includes('min'), 'no sets, so no minutes');
+    // The same exercises again: same names and estimate, nothing re-sent.
     env.ios.calls.length = 0;
     await env.repo.updatePlanWorkout('p1', 'b', []);
     await env.settled();

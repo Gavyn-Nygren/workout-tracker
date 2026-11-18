@@ -8,7 +8,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 
 const moduleDir = new URL('../modules/form-pose/', import.meta.url);
-const read = (path: string) => readFileSync(new URL(path, moduleDir), 'utf8');
+// Git may check these files out with CRLF on Windows.
+const lf = (text: string) => text.replace(/\r\n/g, '\n');
+const read = (path: string) => lf(readFileSync(new URL(path, moduleDir), 'utf8'));
 const generatedSwift = new URL('nitrogen/generated/ios/swift/', moduleDir);
 const handWritten = readdirSync(new URL('ios/', moduleDir))
   .filter((f) => f.endsWith('.swift'))
@@ -18,7 +20,7 @@ const handWritten = readdirSync(new URL('ios/', moduleDir))
 function generatedEnums(): Map<string, Map<string, string>> {
   const enums = new Map<string, Map<string, string>>();
   for (const file of readdirSync(generatedSwift)) {
-    const text = readFileSync(new URL(file, generatedSwift), 'utf8');
+    const text = lf(readFileSync(new URL(file, generatedSwift), 'utf8'));
     const name = /public typealias (\w+) = margelo\.nitro\.formpose\.\w+\n\npublic extension \1 \{\n {2}\/\*\*\n {3}\* Get a/.exec(text)?.[1];
     if (!name) continue;
     const cases = new Map<string, string>();

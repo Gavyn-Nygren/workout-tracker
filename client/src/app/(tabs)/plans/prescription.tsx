@@ -1,13 +1,14 @@
-import { router, Stack, useLocalSearchParams, useNavigation, usePreventRemove } from 'expo-router';
+import { router, Stack, useNavigation, usePreventRemove } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActionSheetIOS, Alert, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { AppText, Button, Card, ErrorState, Icon, NotFoundState, NumberField, ScreenSkeleton, SectionHeader, SegmentedControl, SetTag, Stepper, TextField, useToast } from '@/components/ui';
 import { succeeded, useExercises, usePlan, usePreferences, useSavePlan } from '@/data/hooks';
-import { plannedWorkingField } from '@/data/logging';
+import { plannedWorkingField, roundingIncrementFor } from '@/data/logging';
 import { defaultPreferences } from '@/data/preferences';
 import type { MissBehavior, PlannedExercise, ProgressionRule, RepTarget, SetKind, SetPrescription } from '@/data/types';
 import { kgToLb, lbToKg } from '@/data/units';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { plural, unitLabel } from '@/lib/format';
 import { autoRestHint, missHint, shownIncrement } from '@/features/plans/describe';
 import { updatePlanned, withWarmupSet } from '@/features/plans/planEdits';
@@ -37,7 +38,7 @@ const repText = (t: RepTarget | undefined) => (t === undefined ? '' : typeof t =
 
 /** Edits one exercise's prescription in a plan workout (roadmap G2.4). Changes save with Save. */
 export default function PrescriptionScreen() {
-  const { plan: planId, workout: workoutId, pe } = useLocalSearchParams<{ plan: string; workout: string; pe: string }>();
+  const { plan: planId = '', workout: workoutId = '', pe = '' } = useRouteParams<'plan' | 'workout' | 'pe'>();
   const { colors, scheme } = useAppTheme();
   const { fontScale } = useTextScale();
   const { width: windowWidth } = useWindowDimensions();
@@ -75,7 +76,8 @@ export default function PrescriptionScreen() {
   if (!plan || !planned || !draft) return <NotFoundState thing="Exercise" icon="dumbbell" />;
 
   const units = preferences.units;
-  const increment = (exercise?.equipment && preferences.roundingIncrements[exercise.equipment]) || 5;
+  // The exercise's rounding step, as the engine takes it: bodyweight, bands and the like use the barbell's.
+  const increment = roundingIncrementFor(exercise?.equipment, preferences);
   const toDisplay = (kg: number) => Math.round((units === 'imperial' ? kgToLb(kg) : kg) * 100) / 100;
   const fromDisplay = (v: number) => (units === 'imperial' ? lbToKg(v) : v);
 
@@ -117,7 +119,9 @@ export default function PrescriptionScreen() {
 
   const save = async () => {
     if (savePlan.isPending) return;
-    if (!(await succeeded(savePlan.mutateAsync(updatePlanned(plan, workoutId, planned.id, () => draft))))) return;
+    // The exercises give the workout's new time estimate their rests.
+    const exercisesById = new Map((exercisesQuery.data ?? []).map((e) => [e.id, e]));
+    if (!(await succeeded(savePlan.mutateAsync(updatePlanned(plan, workoutId, planned.id, () => draft, exercisesById))))) return;
     leaving.current = true;
     setDirty(false);
     router.back();
@@ -152,7 +156,8 @@ export default function PrescriptionScreen() {
       kindLabel: `Set ${i + 1}, ${KIND_LABEL[set.kind]}. Change type or delete`,
       repsName: hold ? 'Hold (seconds)' : 'Reps',
       reps: hold ? (
-        <NumberField label={`Set ${i + 1} target hold in seconds`} value={set.targetDurationSec} onChange={(v) => editSet(i, { targetDurationSec: v })} width={fieldWidth(72)} unit="s" />
+        // NumberField says the unit after the label.
+        <NumberField label={`Set ${i + 1} target hold`} value={set.targetDurationSec} onChange={(v) => editSet(i, { targetDurationSec: v })} width={fieldWidth(72)} unit="s" />
       ) : (
         <TextInput
           defaultValue={repText(set.targetReps)}

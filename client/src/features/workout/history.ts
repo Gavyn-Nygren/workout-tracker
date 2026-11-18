@@ -1,4 +1,5 @@
 import { isWorkingSet } from '@/data/calculations';
+import { loadField } from '@/data/logging';
 import { derivePersonalRecords, newRecords } from '@/data/records';
 import type { BodyweightEntry, Exercise, ID, LoggedSet, PersonalRecord, SessionExercise, WorkoutSession } from '@/data/types';
 import type { ActiveWorkout } from './workoutReducer';
@@ -167,6 +168,21 @@ export function previousSets(entry: SessionExercise, last: SessionExercise | und
   let warmupIndex = 0;
   let workingIndex = 0;
   return entry.sets.map((set) => (set.kind === 'warmup' ? lastWarmups[warmupIndex++] : lastWorking[workingIndex++]));
+}
+
+/**
+ * What tapping PREVIOUS copies into a set: last time's weight and reps, or its hold time. The
+ * weight stays in the field it was logged in last time. When that isn't this set's field (one was
+ * assisted, the other not), the set takes last time's kind too, so assistance never becomes added
+ * weight. Null when only one of the two is a timed hold: they share nothing to copy.
+ */
+export function copyOfPrevious(set: LoggedSet, previous: LoggedSet, exercise: Pick<Exercise, 'isBodyweight'> | undefined): Partial<LoggedSet> | null {
+  const isHold = set.kind === 'timed_hold';
+  if (isHold !== (previous.kind === 'timed_hold')) return null;
+  if (isHold) return { durationSec: previous.durationSec };
+  const field = loadField(exercise, previous.kind);
+  const values: Partial<LoggedSet> = { [field]: previous[field], reps: previous.reps };
+  return field === loadField(exercise, set.kind) ? values : { kind: previous.kind, ...values };
 }
 
 /** Same exercise, type, and (for reps at a weight) load, in the 0.05 kg steps records use. */

@@ -6,15 +6,17 @@ import {
   canContinueWithHeight,
   continueStep,
   DAYS_DRAFT,
+  DOUBLE_TAP_MS,
   emptyAnswers,
   HEIGHT_LIMITS,
   heightFromField,
-  heightLabel,
   heightProblem,
   heightUnit,
+  isDoubleTap,
   isPlausibleHeight,
   ONBOARDING_STEPS,
   skipStep,
+  weightTitle,
 } from '../src/features/onboarding/draft';
 import { recommendTemplates } from '../src/features/onboarding/recommend';
 import { STARTER_TEMPLATES } from '../src/data/content/templates';
@@ -106,9 +108,7 @@ describe('Onboarding draft: Continue', () => {
 });
 
 describe('Onboarding draft: height follows the units setting', () => {
-  test('labels and units', () => {
-    assert.equal(heightLabel('imperial'), 'Height in inches');
-    assert.equal(heightLabel('metric'), 'Height in centimetres');
+  test('units', () => {
     assert.equal(heightUnit('imperial'), 'in');
     assert.equal(heightUnit('metric'), 'cm');
   });
@@ -141,5 +141,33 @@ describe('Onboarding draft: height follows the units setting', () => {
     assert.equal(canContinueWithHeight(178, 'metric'), true);
     assert.equal(canContinueWithHeight(70, 'metric'), false);
     assert.equal(canContinueWithHeight(70, 'imperial'), true);
+  });
+});
+
+describe('Onboarding draft: a double tap on Continue or Skip', () => {
+  test('a tap just after the step appeared is ignored', () => {
+    assert.equal(isDoubleTap(1_000, 1_000), true);
+    assert.equal(isDoubleTap(1_150, 1_000), true);
+    assert.equal(isDoubleTap(1_000 + DOUBLE_TAP_MS - 1, 1_000), true);
+  });
+
+  test('one tap per question is never held up for long', () => {
+    assert.ok(DOUBLE_TAP_MS <= 400);
+    assert.equal(isDoubleTap(1_000 + DOUBLE_TAP_MS, 1_000), false);
+    assert.equal(isDoubleTap(1_600, 1_000), false);
+  });
+
+  test('a clock set back does not block the buttons', () => {
+    assert.equal(isDoubleTap(1_000, 3_600_000), false);
+  });
+});
+
+describe('Onboarding draft: the bodyweight question greets by first name', () => {
+  test('with a name', () => {
+    assert.equal(weightTitle('Alex'), 'Welcome, Alex. What do you weigh?');
+  });
+
+  test('without one (the first name is optional at sign-up)', () => {
+    assert.equal(weightTitle(''), 'Welcome. What do you weigh?');
   });
 });

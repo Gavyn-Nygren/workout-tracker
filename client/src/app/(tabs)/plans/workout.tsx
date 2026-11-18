@@ -1,4 +1,4 @@
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { Fragment, useState } from 'react';
 import { ActionSheetIOS, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -10,13 +10,14 @@ import type { Plan, PlannedBlock, PlannedExercise, PlanWorkout } from '@/data/ty
 import { formatClock, spokenDuration } from '@/hooks/useNow';
 import { describeProgression, exerciseName, prescriptionSummary, spokenPrescription, workoutDays } from '@/features/plans/describe';
 import { moveBlock, removeExercise, removeWorkout, supersetWithNext, ungroup, updateWorkout } from '@/features/plans/planEdits';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { readable, useTextScale } from '@/theme/layout';
 
 /** Edit one plan workout: its exercises, order, and supersets. Changes save immediately. */
 export default function PlanWorkoutScreen() {
-  const { plan: planId, workout: workoutId } = useLocalSearchParams<{ plan: string; workout: string }>();
+  const { plan: planId = '', workout: workoutId = '' } = useRouteParams<'plan' | 'workout'>();
   const { colors, scheme } = useAppTheme();
   const { large } = useTextScale();
   const planQuery = usePlan(planId);
@@ -68,10 +69,10 @@ export default function PlanWorkoutScreen() {
       (index) => {
         if (index === 0) router.push({ pathname: '/plans/prescription', params: { plan: plan.id, workout: workout.id, pe: planned.id } });
         if (index === 1) router.push({ pathname: '/plan-picker', params: { plan: plan.id, workout: workout.id, mode: 'swap', pe: planned.id } });
-        if (index === 2) save(grouped ? ungroup(plan, workout.id, blockIndex) : supersetWithNext(plan, workout.id, blockIndex));
-        if (index === 3) save(moveBlock(plan, workout.id, blockIndex, blockIndex - 1));
-        if (index === 4) save(moveBlock(plan, workout.id, blockIndex, blockIndex + 1));
-        if (index === 5) save(removeExercise(plan, workout.id, planned.id));
+        if (index === 2) save(grouped ? ungroup(plan, workout.id, blockIndex, exercisesById) : supersetWithNext(plan, workout.id, blockIndex, exercisesById));
+        if (index === 3) save(moveBlock(plan, workout.id, blockIndex, blockIndex - 1, exercisesById));
+        if (index === 4) save(moveBlock(plan, workout.id, blockIndex, blockIndex + 1, exercisesById));
+        if (index === 5) save(removeExercise(plan, workout.id, planned.id, exercisesById));
       },
     );
   };

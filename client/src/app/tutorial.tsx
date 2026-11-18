@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, FlatList, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ListViewToken } from 'react-native';
@@ -14,6 +14,7 @@ import { isFormAnalysisSupported } from '@/features/form/capability';
 import { FORM_ANALYSIS_PREVIEW } from '@/features/form/preview';
 import { SkeletonFigure, useRepLoop } from '@/features/form/SkeletonFigure';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { unitLabel } from '@/lib/format';
 import { SchemeOverride, useAppTheme } from '@/theme/ThemeProvider';
 import { readable, READABLE_MAX, useTextScale } from '@/theme/layout';
@@ -48,7 +49,7 @@ export default function TutorialScreen() {
   const { large } = useTextScale();
   const reducedMotion = useReducedMotion();
   const units = usePreferences().data?.units ?? defaultPreferences.units;
-  const { from } = useLocalSearchParams<{ from?: string }>();
+  const { from } = useRouteParams<'from'>();
   const [page, setPage] = useState(0);
   const list = useRef<FlatList<TourCard>>(null);
   const last = page === TOUR_CARDS.length - 1;

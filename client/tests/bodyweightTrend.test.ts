@@ -13,6 +13,7 @@ import {
   bodyweightSeries,
   isPlausibleBodyweight,
   replacedOn,
+  selectedWeighIn,
   TREND_DAYS,
 } from '../src/features/progress/bodyweight';
 
@@ -151,6 +152,27 @@ describe('the 7-day trend', () => {
     const t1 = performance.now();
     bodyweightSeries(many);
     assert.ok(performance.now() - t1 < 400, '20,000 weigh-ins in one pass');
+  });
+});
+
+describe('the weigh-in picked on the chart', () => {
+  const entries = [entry(day(0), 80), entry(day(3), 81), entry(day(40), 82)];
+  const picked = { range: '3M', date: day(3) } as const;
+
+  test('is read from the current points by its day, so an edit shows', () => {
+    const { points } = bodyweightSeries(entries);
+    assert.equal(selectedWeighIn(points, picked, '3M'), points[1]);
+    const edited = bodyweightSeries([entries[0], entry(day(3), 83.5), entries[2]]).points;
+    assert.equal(selectedWeighIn(edited, picked, '3M')?.value, 83.5);
+  });
+
+  test('is nothing in another range, or once its weigh-in is gone', () => {
+    const { points } = bodyweightSeries(entries);
+    assert.equal(selectedWeighIn(points, undefined, '3M'), undefined);
+    assert.equal(selectedWeighIn(points, picked, '1M'), undefined, 'picked in 3M, now on 1M');
+    assert.equal(selectedWeighIn(bodyweightSeries(entries, { from: day(30) }).points, picked, '3M'), undefined, 'before the range');
+    assert.equal(selectedWeighIn(bodyweightSeries([entries[0], entries[2]]).points, picked, '3M'), undefined, 'deleted');
+    assert.equal(selectedWeighIn([], picked, '3M'), undefined, 'no weigh-ins in the range');
   });
 });
 

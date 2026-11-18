@@ -1,5 +1,5 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -24,8 +24,10 @@ import {
   weightProblem,
   type DayChoice,
 } from '@/features/progress/logWeight';
+import { withGoalTitles } from '@/features/home/goalTitle';
 import { goalReachedMessage, goalsReachedByNewWeighIn } from '@/features/summary/goalsReached';
 import { useHaptics } from '@/hooks/useHaptics';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { formatLongDate, formatShortDateYear, unitLabel } from '@/lib/format';
 import { newId } from '@/lib/id';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -39,7 +41,7 @@ import { radius, spacing } from '@/theme/tokens';
  */
 export default function LogWeightSheet() {
   const { colors } = useAppTheme();
-  const { entry: entryId } = useLocalSearchParams<{ entry?: string }>();
+  const { entry: entryId } = useRouteParams<'entry'>();
   const preferences = usePreferences();
   const bodyweight = useBodyweight();
   // For "Goal reached" after saving; a failed read only skips that.
@@ -153,7 +155,8 @@ function LogWeightForm({ entries, editing, goals, units, celebrations }: FormPro
     router.back();
     if (reached.length) {
       if (celebrations) haptics.success();
-      toast.show({ message: goalReachedMessage(reached), tone: 'success', icon: 'target' });
+      // Bodyweight goals name no exercise; the title is rebuilt so it shows today's units.
+      toast.show({ message: goalReachedMessage(withGoalTitles(reached, new Map(), units)), tone: 'success', icon: 'target' });
     } else {
       toast.show({ message: editing ? 'Weigh-in updated.' : `Logged ${value} ${unitLabel(units)} for ${formatShortDateYear(date, today)}.`, tone: 'success' });
     }

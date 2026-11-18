@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
@@ -10,6 +10,7 @@ import { ExerciseList } from '@/features/exercises/ExerciseList';
 import { CATEGORY_LABEL } from '@/features/plans/describe';
 import { PlanCard } from '@/features/plans/PlanCard';
 import { TemplateCard } from '@/features/plans/TemplateCard';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { dashboard, Grid, readable } from '@/theme/layout';
 import { radius, spacing } from '@/theme/tokens';
 
@@ -26,7 +27,9 @@ const CATEGORIES = Object.keys(CATEGORY_LABEL) as StarterTemplate['category'][];
 export default function PlansScreen() {
   // Kept in the route's params, so New plan's "Or start from a template" can go back to this screen
   // and switch it to Templates.
-  const segment = useLocalSearchParams<{ segment?: Segment }>().segment ?? 'plans';
+  const asked = useRouteParams<'segment'>().segment;
+  // A link can carry anything: an unknown section opens the first one.
+  const segment: Segment = SEGMENTS.some((s) => s.value === asked) ? (asked as Segment) : 'plans';
 
   return (
     <ScrollView contentContainerStyle={[styles.content, dashboard]} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>

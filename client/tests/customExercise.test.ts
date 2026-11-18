@@ -4,7 +4,7 @@ import { describe, test } from 'node:test';
 import { BUILTIN_EXERCISES } from '../src/data/content/exercises';
 import { kindForExercise } from '../src/data/logging';
 import type { Exercise } from '../src/data/types';
-import { customExercise, type CustomExerciseFields } from '../src/features/plans/customExercise';
+import { customExercise, editableExercise, type CustomExerciseFields } from '../src/features/plans/customExercise';
 
 const NOW = '2026-10-22T08:00:00.000Z';
 const builtin = (id: string): Exercise => {
@@ -65,5 +65,14 @@ describe('custom exercise form', () => {
     assert.deepEqual(edited.primaryMuscles, ['quads']);
     assert.equal(edited.instructions, '2 s pause');
     assert.equal(edited.source, 'custom');
+  });
+
+  test('only a custom exercise opens for editing; a built-in id from a link finds nothing', () => {
+    const base = builtin('ex_back_squat');
+    const mine = customExercise(linkedTo(base, { name: 'Pause Squat' }), base, undefined, NOW);
+    const library = [...BUILTIN_EXERCISES, mine];
+    assert.equal(editableExercise(library, mine.id), mine);
+    assert.equal(editableExercise(library, 'ex_bench_press'), undefined, 'saving would store a custom row under the built-in id');
+    assert.equal(editableExercise(library, 'ex_missing'), undefined);
   });
 });

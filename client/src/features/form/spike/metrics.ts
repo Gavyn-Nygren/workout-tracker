@@ -220,6 +220,22 @@ export function thermalName(state: number): ThermalName {
   return THERMAL_NAMES[state] ?? 'unknown';
 }
 
+/** The hottest state a timeline reached ('unknown' only when nothing else was read). */
+export function worstThermal(firstReached: Partial<Record<ThermalName, number>>): ThermalName {
+  for (let i = THERMAL_NAMES.length - 1; i >= 0; i--) if (firstReached[THERMAL_NAMES[i]] !== undefined) return THERMAL_NAMES[i];
+  return 'unknown';
+}
+
+/**
+ * The camera's own pressure level as one word (nominal, fair, serious, critical, shutdown). The
+ * plugin passes AVFoundation's constant through ("AVCaptureSystemPressureLevelSerious").
+ */
+export function pressureName(raw: string | undefined): string {
+  if (!raw) return 'unknown';
+  const short = raw.replace(/^AVCaptureSystemPressureLevel/, '');
+  return short === '' ? 'unknown' : short.toLowerCase();
+}
+
 /**
  * Seconds spent in each thermal state, from readings in time order (each state lasts until the
  * next reading), and when the phone first reached each one (seconds from the first reading).
@@ -280,9 +296,11 @@ export type SpikeSample = {
   t: number;
   step: string;
   cam?: CameraSecond;
+  /** Whether the camera was meant to be on this second (off in a run's rests, and while the app is away). */
+  cameraOn?: boolean;
   /**
-   * The camera second began before the engine finished (re)loading, so its numbers mix two setups;
-   * summaries leave it out.
+   * The second began before its step started or the engine finished (re)loading, so its numbers
+   * mix two setups; summaries leave it out.
    */
   settling?: boolean;
   ui?: UiSecond;
@@ -315,9 +333,22 @@ export type RunSummary = {
 };
 
 /**
+ * Whether a sampled second mixes two setups. A camera second does when its window began before
+ * the boundary (the later of the step's start and the engine's last load, in host time). A second
+ * with no camera numbers does when the boundary fell within its last half second: the sampler's
+ * tick comes late after a model load, so that second was mostly loading.
+ */
+export function isSettling(cam: Pick<CameraSecond, 'atMs' | 'seconds'> | undefined, hostNowMs: number, boundaryMs: number): boolean {
+  if (cam) return cam.atMs - cam.seconds * 1000 < boundaryMs;
+  return hostNowMs - boundaryMs < 500;
+}
+
+/**
  * Sums up a run's samples. Per-second percentiles are combined as the median of the p50s and the
- * 95th percentile of the p95s. Overlay and CPU figures come only from seconds the camera processed
- * frames, so a run's camera-off rests don't drag them down; rest-time CPU is reported apart.
+ * 95th percentile of the p95s. Frame and overlay figures come only from seconds the camera
+ * processed frames. CPU is split by whether the camera was meant to be on, so a run's camera-off
+ * rests don't drag it down and a pose-off run (no camera numbers at all) still gets its CPU;
+ * rest-time CPU is reported apart. Settling seconds are left out of all of them.
  */
 export function summarizeRun(samples: readonly SpikeSample[]): RunSummary {
   const live = (s: SpikeSample) => s.cam !== undefined && s.cam.frames > 0 && !s.settling;
@@ -340,8 +371,10 @@ export function summarizeRun(samples: readonly SpikeSample[]): RunSummary {
     return values;
   };
   const cpuOf = (list: readonly SpikeSample[]) => list.map((s) => s.cpuPercent).filter((v): v is number => v !== undefined && Number.isFinite(v));
-  const cpu = cpuOf(liveSamples);
-  const restCpu = cpuOf(samples.filter((s) => !s.cam || s.cam.frames === 0));
+  // Samples saved before `cameraOn` existed fall back to "the camera processed frames".
+  const flagged = samples.some((s) => s.cameraOn !== undefined);
+  const cpu = cpuOf(flagged ? samples.filter((s) => s.cameraOn === true && !s.settling) : liveSamples);
+  const restCpu = cpuOf(flagged ? samples.filter((s) => s.cameraOn === false && !s.settling) : samples.filter((s) => !s.cam || s.cam.frames === 0));
   const sizes = new Map<string, number>();
   for (const c of cams) if (c.bufferWidth > 0) sizes.set(`${c.bufferWidth}x${c.bufferHeight}`, (sizes.get(`${c.bufferWidth}x${c.bufferHeight}`) ?? 0) + 1);
   const frameSize = [...sizes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;

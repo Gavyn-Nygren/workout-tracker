@@ -6,11 +6,11 @@ import { eraseAllData } from '../src/data/db/sampleData';
 import { migrate } from '../src/data/db/schema';
 import { createSqliteRepository, type SqliteRepository } from '../src/data/db/sqliteRepository';
 import { defaultRounding } from '../src/data/preferences';
-import type { ISODate, Plan, PlannedExercise, SessionExercise, WorkoutSession } from '../src/data/types';
-import { planPromptFor } from '../src/features/summary/planDiff';
+import type { ISODate, Plan, PlannedBlock, PlannedExercise, SessionExercise, SetPrescription, WorkoutSession } from '../src/data/types';
+import { diffAgainstPlan, planNameFor, planPromptFor } from '../src/features/summary/planDiff';
 import { buildAgenda } from '../src/features/today/agenda';
 import { sessionFromPlan } from '../src/features/workout/buildSession';
-import { completionOf } from '../src/features/workout/workoutReducer';
+import { completionOf, workoutReducer, type ActiveWorkout, type WorkoutAction } from '../src/features/workout/workoutReducer';
 import { openTestDatabase } from './support/nodeSqlite';
 
 // The summary's "Update your plan?" (spec 2.6) compares with the prescription the workout was built
@@ -162,5 +162,156 @@ describe('summary: update your plan?', () => {
     assert.equal(await promptFor(stamped), undefined);
     const unstamped: WorkoutSession = { ...stamped, planVersion: undefined };
     assert.deepEqual((await promptFor(unstamped))?.changes, [`${nameOf('ex_bench_press')}: 4 → 3 sets`, `Removed ${nameOf('ex_lying_leg_curl')}`]);
+  });
+});
+
+// What "Update plan" saves for an exercise the workout kept: the plan's own sets, for the sets that
+// are left. Each logged set knows the prescription it was built from, so the one deleted is the one
+// that goes.
+const WARMUP: SetPrescription = { kind: 'warmup', modifiers: [], targetReps: 10 };
+const TOP: SetPrescription = { kind: 'normal', modifiers: [], targetReps: 3, restSec: 180 };
+const WORK: SetPrescription = { kind: 'normal', modifiers: [], targetReps: 5 };
+const DROP: SetPrescription = { kind: 'drop', modifiers: ['to_failure'], targetReps: 12 };
+
+/** Gives the plan's bench these sets, before the workout starts. */
+async function benchSets(sets: SetPrescription[]) {
+  const plan = (await repo.listPlans())[0];
+  const [w] = plan.workouts;
+  await repo.savePlan({ ...plan, workouts: [{ ...w, blocks: [{ ...w.blocks[0], exercises: [{ ...w.blocks[0].exercises[0], sets }] }, w.blocks[1]] }] });
+}
+
+/** Edits made during the workout, through the workout's own reducer. */
+const during = (session: WorkoutSession, actions: (session: WorkoutSession) => WorkoutAction[]): WorkoutSession =>
+  actions(session).reduce<ActiveWorkout>((workout, action) => workoutReducer(workout, action)!, { session, mode: 'new' }).session;
+
+/** Finishes the workout and reads it back, as the summary does. */
+const finishAndRead = async (session: WorkoutSession) => (await repo.getSession((await finish(session)).id))!;
+
+const benchOf = (session: WorkoutSession) => session.blocks[0].exercises[0];
+const rowOf = (session: WorkoutSession) => session.blocks[1].exercises[0];
+const savedBench = (blocks: PlannedBlock[] | undefined) => blocks?.flatMap((b) => b.exercises).find((e) => e.id === 'pe_bench')?.sets;
+
+describe('summary: the sets "Update plan" saves', () => {
+  test('deleting the warm-up drops the warm-up, not the last working set', async () => {
+    await benchSets([WARMUP, WORK, WORK, WORK]);
+    const session = await start(MONDAY);
+    const changed = during(session, (s) => [{ type: 'removeSet', entryId: benchOf(s).id, setId: benchOf(s).sets[0].id }]);
+    const prompt = await promptFor(await finishAndRead(changed));
+    assert.deepEqual(prompt?.changes, [`${nameOf('ex_bench_press')}: 4 → 3 sets`]);
+    assert.deepEqual(savedBench(prompt?.blocks), [WORK, WORK, WORK]);
+  });
+
+  test('deleting a middle set keeps the sets around it', async () => {
+    await benchSets([WARMUP, TOP, WORK, DROP]);
+    const session = await start(MONDAY);
+    const changed = during(session, (s) => [{ type: 'removeSet', entryId: benchOf(s).id, setId: benchOf(s).sets[1].id }]);
+    assert.deepEqual(savedBench((await promptFor(await finishAndRead(changed)))?.blocks), [WARMUP, WORK, DROP]);
+  });
+
+  test('a set added after a drop set is a normal set, as it was in the workout', async () => {
+    await benchSets([WORK, WORK, DROP]);
+    const session = await start(MONDAY);
+    const changed = during(session, (s) => [{ type: 'addSet', entryId: benchOf(s).id }]);
+    assert.deepEqual(benchOf(changed).sets.map((s) => s.kind), ['normal', 'normal', 'drop', 'normal']);
+    const prompt = await promptFor(await finishAndRead(changed));
+    assert.deepEqual(prompt?.changes, [`${nameOf('ex_bench_press')}: 3 → 4 sets`]);
+    // It copied the drop set's reps, but isn't a drop set or to failure.
+    assert.deepEqual(savedBench(prompt?.blocks), [WORK, WORK, DROP, { kind: 'normal', modifiers: [], targetReps: 12 }]);
+  });
+
+  test('a set deleted and another added: the added one is not the deleted one', async () => {
+    await benchSets([WORK, WORK, DROP]);
+    const session = await start(MONDAY);
+    const changed = during(session, (s) => [
+      { type: 'removeSet', entryId: benchOf(s).id, setId: benchOf(s).sets[2].id },
+      { type: 'addSet', entryId: benchOf(s).id },
+    ]);
+    const workout = (await repo.listPlans())[0].workouts[0];
+    assert.deepEqual(savedBench(diffAgainstPlan(await finishAndRead(changed), workout, exercisesById).blocks), [WORK, WORK, WORK]);
+  });
+
+  test('sets that were not touched keep their prescriptions, whatever else changed', async () => {
+    await benchSets([WARMUP, TOP, WORK, DROP]);
+    const session = await start(MONDAY);
+    const changed = during(session, (s) => [{ type: 'swapExercise', entryId: rowOf(s).id, exerciseId: 'ex_pendlay_row' }]);
+    const prompt = await promptFor(await finishAndRead(changed));
+    assert.deepEqual(prompt?.changes, [`Swapped ${nameOf('ex_barbell_row')} for ${nameOf('ex_pendlay_row')}`]);
+    assert.deepEqual(savedBench(prompt?.blocks), [WARMUP, TOP, WORK, DROP]);
+  });
+
+  test('a repeat after the plan changed its sets takes the plan as it is, by position', async () => {
+    const source = await finishAndRead(await start(MONDAY));
+    await benchSets([WARMUP, TOP, DROP, { ...WORK, targetReps: 8 }]);
+    const workout = (await repo.listPlans())[0].workouts[0];
+    // Three sets were done; none of them was built from these.
+    assert.deepEqual(savedBench(diffAgainstPlan(source, workout, exercisesById).blocks), [WARMUP, TOP, DROP]);
+    // Sets saved without their prescription go by position too, and an extra one copies the last, not as a drop set.
+    const longer = during(source, (s) => [
+      { type: 'addSet', entryId: benchOf(s).id },
+      { type: 'addSet', entryId: benchOf(s).id },
+    ]);
+    const bare: WorkoutSession = { ...longer, blocks: longer.blocks.map((b) => ({ ...b, exercises: b.exercises.map((e) => ({ ...e, sets: e.sets.map(({ target: _, ...set }) => set) })) })) };
+    await benchSets([WARMUP, TOP, WORK, DROP]);
+    const edited = (await repo.listPlans())[0].workouts[0];
+    assert.deepEqual(savedBench(diffAgainstPlan(bare, edited, exercisesById).blocks), [WARMUP, TOP, WORK, DROP, { ...DROP, kind: 'normal', modifiers: [] }]);
+  });
+});
+
+describe('summary: the blocks "Update plan" saves', () => {
+  /** Upper A as a bench and row superset, then curls. */
+  async function supersetPlan() {
+    const plan = (await repo.listPlans())[0];
+    const [w] = plan.workouts;
+    await repo.savePlan({
+      ...plan,
+      workouts: [
+        {
+          ...w,
+          blocks: [
+            { id: 'b1', type: 'superset', roundRestSec: 90, transitionRestSec: 15, exercises: [planned('pe_bench', 'ex_bench_press', 3), planned('pe_row', 'ex_barbell_row', 3)] },
+            { id: 'b3', type: 'single', exercises: [planned('pe_curl', 'ex_lying_leg_curl', 3)] },
+          ],
+        },
+      ],
+    });
+  }
+  /** Each block without its new id, and with undefined keys dropped as saving does. */
+  const shape = (blocks: PlannedBlock[] | undefined) =>
+    blocks?.map(({ id: _, exercises, ...block }) => JSON.parse(JSON.stringify({ ...block, exercises: exercises.map((e) => e.id) })));
+
+  test('a superset left with one exercise is saved as a single, without the round rests', async () => {
+    await supersetPlan();
+    const session = await start(MONDAY);
+    const changed = during(session, (s) => [{ type: 'removeExercise', entryId: s.blocks[0].exercises[1].id }]);
+    const prompt = await promptFor(await finishAndRead(changed));
+    assert.deepEqual(prompt?.changes, [`Removed ${nameOf('ex_barbell_row')}`]);
+    assert.deepEqual(shape(prompt?.blocks), [
+      { type: 'single', exercises: ['pe_bench'] },
+      { type: 'single', exercises: ['pe_curl'] },
+    ]);
+  });
+
+  test('a superset that kept both exercises stays one', async () => {
+    await supersetPlan();
+    const session = await start(MONDAY);
+    const changed = during(session, (s) => [{ type: 'removeExercise', entryId: s.blocks[1].exercises[0].id }]);
+    const prompt = await promptFor(await finishAndRead(changed));
+    assert.deepEqual(shape(prompt?.blocks), [{ type: 'superset', roundRestSec: 90, transitionRestSec: 15, exercises: ['pe_bench', 'pe_row'] }]);
+  });
+});
+
+describe('summary: the plan name', () => {
+  test("a deleted plan's workout keeps the name from the saved version it was built from", async () => {
+    const session = await finishAndRead(await start(MONDAY));
+    const read = async () => planNameFor(session, await repo.listPlans(), await repo.listPlanVersions());
+    assert.equal(await read(), 'Upper Lower');
+    await repo.savePlan({ ...(await repo.listPlans())[0], name: 'Upper Lower 2' });
+    assert.equal(await read(), 'Upper Lower 2', "a plan that's still there shows its name as it is");
+    await repo.deletePlan('p1');
+    assert.equal(await read(), 'Upper Lower');
+    // Without a stamped version (an older save), the latest saved one.
+    assert.equal(planNameFor({ planId: 'p1' }, await repo.listPlans(), await repo.listPlanVersions()), 'Upper Lower 2');
+    assert.equal(planNameFor({ planId: 'gone' }, [], []), undefined);
+    assert.equal(planNameFor({}, await repo.listPlans(), await repo.listPlanVersions()), undefined);
   });
 });

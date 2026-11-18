@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
+import { effectiveLoadKg } from '../src/data/calculations';
 import { builtinExercises } from '../src/data/content';
 import { derivePersonalRecords, deriveRecordBests, livePRSetIds, newRecords, sessionsBefore } from '../src/data/records';
 import { asBeforeReopen } from '../src/data/reopen';
 import type { LoggedSet, PersonalRecord, WorkoutSession } from '../src/data/types';
 import { sessionForFinish, sessionForReopen } from '../src/features/workout/buildSession';
-import { bodyweightForSet, lastEntryFor, recordsAddedByReopen } from '../src/features/workout/history';
+import { bodyweightForSet, copyOfPrevious, lastEntryFor, recordsAddedByReopen } from '../src/features/workout/history';
 import { continueAs, discardPlan, sessionToResume } from '../src/features/workout/persistence';
-import { countSets, workoutReducer, type ActiveWorkout } from '../src/features/workout/workoutReducer';
+import { completionOf, countSets, finishPrompt, unfilledDoneSet, workoutReducer, type ActiveWorkout } from '../src/features/workout/workoutReducer';
 
 const exercisesById = new Map(builtinExercises.map((e) => [e.id, e]));
 const SQUAT = 'ex_back_squat';
@@ -308,5 +309,150 @@ describe('bodyweight saved with a completed set (G3.6 review)', () => {
 
   test('in a reopen, a set first done now uses the weigh-in from that day or before', () => {
     assert.equal(bodyweightForSet(open(sessionForReopen(old), 'reopen'), old, 'added-now', weighIns), 80);
+  });
+});
+
+describe('tapping PREVIOUS to copy last time’s set', () => {
+  const pullUp = exercisesById.get(PULL_UP);
+  const squat = exercisesById.get(SQUAT);
+  const done = (patch: Partial<LoggedSet>) => set({ completedAt: '2026-10-15T10:00:00.000Z', ...patch });
+  /** Taps PREVIOUS on the workout's only set, then checks it at 80 kg bodyweight. */
+  const copied = (exerciseId: string, now: LoggedSet, previous: LoggedSet) => {
+    const workout = open(workoutOn(TODAY, [[exerciseId, [now]]], 'in_progress'));
+    const patch = copyOfPrevious(now, previous, exercisesById.get(exerciseId));
+    assert.ok(patch);
+    const checked = workoutReducer(edit(workout, now.id, patch), { type: 'completeSet', entryId: 'e0', setId: now.id, completedAt: `${TODAY}T10:00:00.000Z`, bodyweightKg: 80 });
+    return setsOf(checked)[0];
+  };
+
+  test('the same kind of set copies its weight and reps and keeps its kind', () => {
+    assert.deepEqual(copyOfPrevious(set(), done({ loadKg: 100, reps: 5 }), squat), { loadKg: 100, reps: 5 });
+    assert.deepEqual(copyOfPrevious(set(), done({ addedLoadKg: 10, reps: 8 }), pullUp), { addedLoadKg: 10, reps: 8 });
+    assert.deepEqual(copyOfPrevious(set({ kind: 'assisted' }), done({ kind: 'assisted', assistanceKg: 20, reps: 6 }), pullUp), { assistanceKg: 20, reps: 6 });
+    // A drop set against a normal one logs in the same field, so it stays a drop set.
+    assert.deepEqual(copyOfPrevious(set({ kind: 'drop' }), done({ addedLoadKg: 5, reps: 6 }), pullUp), { addedLoadKg: 5, reps: 6 });
+  });
+
+  test('an assisted set last time makes a normal set assisted, never added weight', () => {
+    const now = copied(PULL_UP, set({ id: 'now' }), done({ kind: 'assisted', assistanceKg: 18, reps: 6 }));
+    assert.equal(now.kind, 'assisted');
+    assert.equal(now.assistanceKg, 18);
+    assert.equal(now.addedLoadKg, undefined);
+    assert.equal(now.reps, 6);
+    assert.equal(effectiveLoadKg(now, pullUp!), 62, 'bodyweight minus the assistance, not plus');
+  });
+
+  test('added weight last time makes an assisted set normal, never assistance', () => {
+    const now = copied(PULL_UP, set({ id: 'now', kind: 'assisted', assistanceKg: 20 }), done({ addedLoadKg: 10, reps: 8 }));
+    assert.equal(now.kind, 'normal');
+    assert.equal(now.addedLoadKg, 10);
+    assert.equal(now.assistanceKg, undefined);
+    assert.equal(effectiveLoadKg(now, pullUp!), 90);
+  });
+
+  test('a weighted exercise has one weight field, so the kind never changes', () => {
+    assert.deepEqual(copyOfPrevious(set({ kind: 'assisted' }), done({ loadKg: 60, reps: 8 }), squat), { loadKg: 60, reps: 8 });
+  });
+
+  test('a timed hold copies its time from a timed hold', () => {
+    assert.deepEqual(copyOfPrevious(set({ kind: 'timed_hold' }), done({ kind: 'timed_hold', durationSec: 45 }), pullUp), { durationSec: 45 });
+  });
+
+  test('a timed hold and a set of reps have nothing to copy, either way', () => {
+    assert.equal(copyOfPrevious(set({ loadKg: 100, reps: 5 }), done({ kind: 'timed_hold', durationSec: 45 }), squat), null);
+    assert.equal(copyOfPrevious(set({ kind: 'timed_hold', durationSec: 30 }), done({ loadKg: 100, reps: 5 }), squat), null);
+  });
+});
+
+describe('what Finish asks (spec 2.6)', () => {
+  const skipping = () => {
+    const w = workoutOn(TODAY, [[SQUAT, [lifted(TODAY, 100, 5, 1), lifted(TODAY, 100, 5, 2)]], [BENCH, [set({ loadKg: 60, reps: 8 }), set({ loadKg: 60, reps: 8 })]]], 'in_progress');
+    w.blocks[1].exercises[0].skipped = true;
+    return w;
+  };
+
+  test('a skipped exercise makes it partial even when every other set is logged', () => {
+    assert.deepEqual(finishPrompt(skipping()), { kind: 'partial', unlogged: 0, skipped: 1 });
+    assert.equal(completionOf(skipping()), 'partial');
+  });
+
+  test('unlogged sets make it partial', () => {
+    const w = workoutOn(TODAY, [[SQUAT, [lifted(TODAY, 100, 5, 1), set({ loadKg: 100, reps: 5 }), set({ loadKg: 100, reps: 5 })]]], 'in_progress');
+    assert.deepEqual(finishPrompt(w), { kind: 'partial', unlogged: 2, skipped: 0 });
+  });
+
+  test('everything logged is a full workout, and nothing logged can’t be saved', () => {
+    assert.deepEqual(finishPrompt(workoutOn(TODAY, [[SQUAT, [lifted(TODAY, 100, 5, 1), lifted(TODAY, 100, 5, 2)]]], 'in_progress')), { kind: 'full', total: 2 });
+    assert.deepEqual(finishPrompt(workoutOn(TODAY, [[SQUAT, [set({ loadKg: 100, reps: 5 })]]], 'in_progress')), { kind: 'empty' });
+  });
+});
+
+describe('a checked set that lost its numbers (spec 2.6)', () => {
+  const checked = () => open(workoutOn(TODAY, [[SQUAT, [lifted(TODAY, 100, 5, 1, { id: 'a' }), lifted(TODAY, 100, 5, 2, { id: 'b' }), set({ id: 'c' })]], [PULL_UP, [lifted(TODAY, 0, 8, 3, { id: 'p', loadKg: undefined })]]], 'in_progress'));
+  const unfilled = (workout: ActiveWorkout | null) => unfilledDoneSet(workout!.session, exercisesById);
+
+  test('sets with what they need, and unchecked empty ones, don’t hold up Finish', () => {
+    assert.equal(unfilled(checked()), null);
+  });
+
+  test('reps or weight cleared after the check are asked for at Finish', () => {
+    const noReps = unfilled(edit(checked(), 'b', { reps: undefined }));
+    assert.deepEqual([noReps?.entry.id, noReps?.set.id, noReps?.missing], ['e0', 'b', 'reps']);
+    assert.equal(unfilled(edit(checked(), 'a', { loadKg: undefined }))?.missing, 'load');
+    // A bodyweight set needs only its reps.
+    assert.equal(unfilled(edit(checked(), 'p', { reps: undefined }, 'e1'))?.set.id, 'p');
+  });
+
+  test('a checked set changed to a timed hold needs its time', () => {
+    assert.equal(unfilled(edit(checked(), 'a', { kind: 'timed_hold' }))?.missing, 'duration');
+    assert.equal(unfilled(edit(checked(), 'a', { kind: 'timed_hold', durationSec: 30 })), null);
+  });
+});
+
+describe('partial reps on a set', () => {
+  const withPartials = () => open(workoutOn(TODAY, [[SQUAT, [set({ id: 'x', loadKg: 100, reps: 5, modifiers: ['amrap', 'shortened_partials'], partialReps: 3 })]]], 'in_progress'));
+
+  test('turning the partials modifier off clears the count', () => {
+    const off = setsOf(edit(withPartials(), 'x', { modifiers: ['amrap'] }))[0];
+    assert.deepEqual(off.modifiers, ['amrap']);
+    assert.equal(off.partialReps, undefined);
+  });
+
+  test('the count stays while either partials modifier is on, and through other edits', () => {
+    assert.equal(setsOf(edit(withPartials(), 'x', { modifiers: ['lengthened_partials'] }))[0].partialReps, 3);
+    assert.equal(setsOf(edit(withPartials(), 'x', { reps: 6 }))[0].partialReps, 3);
+    assert.equal(setsOf(edit(withPartials(), 'x', { partialReps: 4 }))[0].partialReps, 4);
+  });
+});
+
+describe('removing an exercise mid-workout', () => {
+  const supersetOf = (ids: string[]): ActiveWorkout => {
+    const session = workoutOn(TODAY, [[SQUAT, [set()]]], 'in_progress');
+    const entries = ids.map((exerciseId, i) => ({ ...session.blocks[0].exercises[0], id: `s${i}`, exerciseId, sets: [set()] }));
+    return open({ ...session, blocks: [{ id: 'b0', type: ids.length > 2 ? 'circuit' : 'superset', roundRestSec: 120, transitionRestSec: 15, exercises: entries }] });
+  };
+
+  test('a superset left with one exercise becomes a single, without round rests', () => {
+    const after = workoutReducer(supersetOf([BENCH, SQUAT]), { type: 'removeExercise', entryId: 's1' });
+    const block = after!.session.blocks[0];
+    assert.equal(block.type, 'single');
+    assert.equal(block.roundRestSec, undefined);
+    assert.equal(block.transitionRestSec, undefined);
+    assert.deepEqual(block.exercises.map((e) => e.exerciseId), [BENCH]);
+  });
+
+  test('a circuit that keeps two exercises stays a group with its rests', () => {
+    const after = workoutReducer(supersetOf([BENCH, SQUAT, PULL_UP]), { type: 'removeExercise', entryId: 's0' });
+    const block = after!.session.blocks[0];
+    assert.equal(block.type, 'circuit');
+    assert.equal(block.roundRestSec, 120);
+    assert.equal(block.exercises.length, 2);
+  });
+
+  test('removing the last exercise of a block removes the block', () => {
+    const workout = open(workoutOn(TODAY, [[SQUAT, [set()]], [BENCH, [set()]]], 'in_progress'));
+    const after = workoutReducer(workout, { type: 'removeExercise', entryId: workout.session.blocks[0].exercises[0].id });
+    assert.equal(after!.session.blocks.length, 1);
+    assert.equal(after!.session.blocks[0].exercises[0].exerciseId, BENCH);
   });
 });

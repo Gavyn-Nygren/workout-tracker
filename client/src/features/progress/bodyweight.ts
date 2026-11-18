@@ -2,6 +2,8 @@ import { daysBetween } from '@/data/dates';
 import type { BodyweightEntry, ID, ISODate, UnitSystem } from '@/data/types';
 import { kgToLb } from '@/data/units';
 
+import type { RangeKey } from './series';
+
 // Bodyweight on Progress (spec 2.10, G3.11), pure and unit-tested (tests/bodyweightTrend.test.ts).
 //
 // - The 7-day trend at a weigh-in is the mean of the weigh-ins in the 7 days ending that day (that
@@ -97,6 +99,18 @@ export function bodyweightSeries(entries: readonly BodyweightEntry[], options: {
   let series = forList.get(key);
   if (!series) forList.set(key, (series = compute(entries, options.from, options.units)));
   return series;
+}
+
+/** The weigh-in picked on the chart: its day, and the range it was picked in. */
+export type WeighInSelection = { range: RangeKey; date: ISODate };
+
+/**
+ * The picked weigh-in as it is now, read from the range's points by its day, so an edited weigh-in
+ * shows its new weight. Undefined when it was picked in another range or is no longer there.
+ */
+export function selectedWeighIn<P extends BodyweightPoint>(points: readonly P[], selection: WeighInSelection | undefined, range: RangeKey): P | undefined {
+  if (!selection || selection.range !== range) return undefined;
+  return points.find((p) => p.date === selection.date);
 }
 
 // Typo guard (Log weight).

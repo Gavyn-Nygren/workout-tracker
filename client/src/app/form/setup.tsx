@@ -1,5 +1,5 @@
 import type { SFSymbol } from 'expo-symbols';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,6 +12,7 @@ import { SkeletonFigure } from '@/features/form/SkeletonFigure';
 import { isFormAnalysisSupported } from '@/features/form/capability';
 import { FORM_ANALYSIS_PREVIEW } from '@/features/form/preview';
 import { useActiveWorkout } from '@/features/workout/ActiveWorkoutProvider';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { DENSE_TEXT_MAX, useTextScale } from '@/theme/layout';
 import { SchemeOverride, useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
@@ -52,7 +53,7 @@ function Setup() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { large } = useTextScale();
-  const params = useLocalSearchParams<{ exercise: string; entry?: string; set?: string }>();
+  const params = useRouteParams<'exercise' | 'entry' | 'set'>();
   const { data: exercises } = useExercises();
   const { workout } = useActiveWorkout();
   const [countdown, setCountdown] = useState(5);

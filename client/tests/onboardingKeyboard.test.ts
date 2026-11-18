@@ -21,3 +21,23 @@ describe('onboarding with the keyboard up', () => {
     assert.doesNotMatch(source, /automaticallyAdjustKeyboardInsets/);
   });
 });
+
+describe("onboarding's number fields", () => {
+  test('a field with a unit leaves it out of the label, since NumberField speaks the unit after it', () => {
+    const fields = source.match(/<NumberField\b[\s\S]*?\/>/g) ?? [];
+    const withUnit = fields.filter((field) => /\bunit=/.test(field));
+    assert.equal(withUnit.length, 2, 'the bodyweight and height fields');
+    for (const field of withUnit) {
+      const label = /\blabel=(?:"([^"]*)"|\{([^\n]*)\})/.exec(field);
+      assert.ok(label, 'no label');
+      assert.doesNotMatch(label[1] ?? label[2], / in |pounds|kilograms|inches|centimet/i);
+    }
+  });
+
+  test('every way out of a step ignores the second tap of a double tap', () => {
+    const oneLine = source.replace(/\s+/g, ' ');
+    for (const handler of ['continueQuestion', 'skipQuestion', 'skipSetup']) {
+      assert.ok(oneLine.includes(`const ${handler} = () => { if (doubleTap()) return;`), handler);
+    }
+  });
+});

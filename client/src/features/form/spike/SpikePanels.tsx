@@ -7,9 +7,9 @@ import { spacing, radius } from '@/theme/tokens';
 import type { JointAngles, Side } from '../pose/landmarks';
 import type { PointSpace } from '../pose/overlayTransform';
 import type { OverlaySettings } from './SkeletonOverlay';
-import { batteryDrain, clockLooksRight, thermalName, totalDrops, type BatteryReading, type CameraSecond, type PerfReading, type RunSummary, type SpikeSample, type UiSecond } from './metrics';
+import { batteryDrain, clockLooksRight, thermalName, totalDrops, worstThermal, type BatteryReading, type CameraSecond, type PerfReading, type RunSummary, type SpikeSample, type UiSecond } from './metrics';
 import { describeConfig, formatDuration, RUN_PRESETS, totalSeconds, type RunId, type SpikeConfig } from './protocol';
-import type { SpikeConditions } from './report';
+import { AUTOSAVE_NAME, type SpikeConditions } from './report';
 import type { ActiveRun, FinishedRun } from './CameraSpike';
 import type { FinishedClip } from './useClipRecorder';
 
@@ -27,6 +27,7 @@ export type SpikeView = {
 export type CalibrationReading = { offByPoints: number; orientation: string; mirrored: boolean; bufferWidth: number; bufferHeight: number; error?: string };
 
 const PANEL = 'rgba(0,0,0,0.62)';
+const SAVED_SHOWN = 6;
 const n = (value: number | undefined, digits = 0) => (value === undefined || !Number.isFinite(value) ? '–' : value.toFixed(digits));
 
 /** The live numbers, over the top of the camera view. */
@@ -156,6 +157,9 @@ export function SpikeControls(props: {
   onConditions: (conditions: SpikeConditions) => void;
   run: ActiveRun | null;
   lastRun: FinishedRun | null;
+  /** Report files on the phone, newest first. */
+  savedRuns: readonly string[];
+  onExportSaved: (name: string) => void;
   onStartRun: (id: RunId) => void;
   onStopRun: () => void;
   onExport: () => void;
@@ -163,6 +167,9 @@ export function SpikeControls(props: {
   const { config, onConfig, overlay, onOverlay, conditions, onConditions, run, lastRun } = props;
   const { height } = useWindowDimensions();
   const [open, setOpen] = useState(false);
+  const [showSaved, setShowSaved] = useState(false);
+  // The run just finished has its own Export button.
+  const earlier = props.savedRuns.filter((name) => name !== lastRun?.name);
   const set = <K extends keyof SpikeConfig>(key: K, value: SpikeConfig[K]) => onConfig({ ...config, [key]: value });
   const onOff = [
     { value: 'on', label: 'On' },
@@ -201,9 +208,31 @@ export function SpikeControls(props: {
               .slice(0, 12)
               .map((s) => (
                 <AppText key={`${s.step}-${s.startsAt}`} variant="caption" tone="secondary" numeric>
-                  {`${s.step}: ${n(s.summary.processedFps.median, 1)} fps, inference ${n(s.summary.inferMs.p50)} ms (p95 ${n(s.summary.inferMs.p95)}), heat ${s.summary.thermal.firstReached.serious !== undefined ? 'serious' : s.summary.thermal.firstReached.fair !== undefined ? 'fair' : 'nominal'}`}
+                  {`${s.step}: ${n(s.summary.processedFps.median, 1)} fps, inference ${n(s.summary.inferMs.p50)} ms (p95 ${n(s.summary.inferMs.p95)}), heat ${worstThermal(s.summary.thermal.firstReached)}`}
                 </AppText>
               ))}
+        </View>
+      )}
+      {!run && earlier.length > 0 && (
+        <View style={styles.lastRunBlock}>
+          <Pressable onPress={() => setShowSaved((o) => !o)} accessibilityRole="button" style={styles.disclosure} hitSlop={6}>
+            <AppText variant="footnote" weight="600">
+              {showSaved ? 'Hide saved runs' : `Saved runs on this phone (${earlier.length})`}
+            </AppText>
+            <Icon name={showSaved ? 'chevron.down' : 'chevron.up'} size={14} color="#FFFFFF" />
+          </Pressable>
+          {showSaved &&
+            earlier.slice(0, SAVED_SHOWN).map((name) => (
+              <View key={name} style={styles.lastRun}>
+                <AppText variant="caption" numeric style={styles.flex}>
+                  {name === AUTOSAVE_NAME ? `${name} (a run cut short when the app closed)` : name}
+                </AppText>
+                <Button title="Export" size="sm" variant="secondary" icon="square.and.arrow.up" accessibilityLabel={`Export ${name}`} onPress={() => props.onExportSaved(name)} />
+              </View>
+            ))}
+          {showSaved && earlier.length > SAVED_SHOWN && (
+            <AppText variant="caption" tone="secondary">{`The newest ${SAVED_SHOWN} are shown.`}</AppText>
+          )}
         </View>
       )}
       <Pressable onPress={() => setOpen((o) => !o)} accessibilityRole="button" style={styles.disclosure} hitSlop={6}>

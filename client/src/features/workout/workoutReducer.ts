@@ -1,5 +1,6 @@
-import { kindForExercise } from '@/data/logging';
-import type { LoggedSet, SessionBlock, SessionExercise, SetKind, WorkoutSession } from '@/data/types';
+import { isPartialRepSet } from '@/data/calculations';
+import { kindForExercise, missingForCompletion } from '@/data/logging';
+import type { Exercise, LoggedSet, SessionBlock, SessionExercise, SetKind, WorkoutSession } from '@/data/types';
 import { newId } from '@/lib/id';
 import { undoSuggestion } from './progression';
 
@@ -71,6 +72,11 @@ function withKind(set: LoggedSet, kind: SetKind | undefined): Partial<LoggedSet>
   return set.kind === 'assisted' ? { assistanceKg: undefined } : {};
 }
 
+/** The partial-rep count belongs to the partials modifiers: with neither on, it's cleared. */
+function withoutStrayPartials(set: LoggedSet): LoggedSet {
+  return set.partialReps !== undefined && !isPartialRepSet(set) ? { ...set, partialReps: undefined } : set;
+}
+
 /** A swapped-in exercise logs assistance (or not) by its own setting; other set kinds stay as they were. */
 function swappedKind(kind: SetKind, isAssisted: boolean | undefined): SetKind {
   return kind === 'normal' || kind === 'assisted' ? kindForExercise('normal', { isAssisted }) : kind;
@@ -88,7 +94,7 @@ export function workoutReducer(state: ActiveWorkout | null, action: WorkoutActio
     case 'end':
       return null;
     case 'updateSet':
-      return update(mapSet(session, action.entryId, action.setId, (s) => ({ ...s, ...action.patch, ...withKind(s, action.patch.kind) })));
+      return update(mapSet(session, action.entryId, action.setId, (s) => withoutStrayPartials({ ...s, ...action.patch, ...withKind(s, action.patch.kind) })));
     case 'completeSet':
       return update(
         mapSet(session, action.entryId, action.setId, (s) => ({
@@ -142,7 +148,14 @@ export function workoutReducer(state: ActiveWorkout | null, action: WorkoutActio
       return update({
         ...session,
         blocks: session.blocks
-          .map((block) => ({ ...block, exercises: block.exercises.filter((e) => e.id !== action.entryId) }))
+          .map((block) => {
+            const exercises = block.exercises.filter((e) => e.id !== action.entryId);
+            if (exercises.length === block.exercises.length) return block;
+            // A superset or circuit left with one exercise is a single, as in the plan editor:
+            // it rests by its own exercise, not by rounds.
+            if (exercises.length === 1 && block.type !== 'single') return { id: block.id, type: 'single' as const, exercises };
+            return { ...block, exercises };
+          })
           .filter((block) => block.exercises.length > 0),
       });
     case 'moveBlock': {
@@ -200,4 +213,37 @@ export function completionOf(session: WorkoutSession): 'full' | 'partial' {
   const { done, total } = countSets(session);
   const anySkipped = session.blocks.some((b) => b.exercises.some((e) => e.skipped));
   return done < total || anySkipped ? 'partial' : 'full';
+}
+
+/**
+ * What Finish asks before saving (spec 2.6): nothing is logged yet, the workout will be saved as
+ * partial (sets left unlogged, or exercises skipped), or everything is logged.
+ */
+export type FinishPrompt = { kind: 'empty' } | { kind: 'partial'; unlogged: number; skipped: number } | { kind: 'full'; total: number };
+
+export function finishPrompt(session: WorkoutSession): FinishPrompt {
+  const { done, total } = countSets(session);
+  if (done === 0) return { kind: 'empty' };
+  if (completionOf(session) === 'full') return { kind: 'full', total };
+  const skipped = session.blocks.reduce((n, b) => n + b.exercises.filter((e) => e.skipped).length, 0);
+  return { kind: 'partial', unlogged: total - done, skipped };
+}
+
+/**
+ * The first checked set that no longer has what a logged set needs (spec 2.6), such as reps
+ * cleared after the check. Finish asks for it rather than saving a done set with no numbers.
+ */
+export function unfilledDoneSet(
+  session: WorkoutSession,
+  exercisesById: ReadonlyMap<string, Pick<Exercise, 'isBodyweight'>>,
+): { entry: SessionExercise; set: LoggedSet; missing: 'duration' | 'load' | 'reps' } | null {
+  for (const block of session.blocks) {
+    for (const entry of block.exercises) {
+      for (const set of entry.sets) {
+        const missing = set.completedAt ? missingForCompletion(set, exercisesById.get(entry.exerciseId)) : null;
+        if (missing) return { entry, set, missing };
+      }
+    }
+  }
+  return null;
 }

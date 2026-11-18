@@ -1,11 +1,12 @@
 import type { SFSymbol } from 'expo-symbols';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Linking, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText, Button, Card, Icon, ListRow, ToastViewport, Toggle, useToast } from '@/components/ui';
 import { isNotificationToggle } from '@/data/preferences';
 import type { NotificationToggle, Preferences } from '@/data/types';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { WEEKDAY_LONG } from '@/lib/format';
 import { permissionSheetGuard } from '@/features/notifications/permissionSheet';
 import { PLAN_OFFER_KINDS, type PlanOfferKind } from '@/features/notifications/planOffer';
@@ -42,7 +43,7 @@ const ALL_CHOSEN: Record<PlanOfferKind, boolean> = { workoutReminders: true, mis
  */
 export default function NotificationPermissionScreen() {
   const { colors } = useAppTheme();
-  const params = useLocalSearchParams<{ key?: string; from?: string }>();
+  const params = useRouteParams<'key' | 'from'>();
   // Typed routes only check links at compile time: a link can carry any key, and only a toggle may be written.
   const key = isNotificationToggle(params.key) ? params.key : undefined;
   const forPlan = params.from === 'plan';

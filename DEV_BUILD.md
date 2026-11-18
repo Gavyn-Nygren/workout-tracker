@@ -130,7 +130,9 @@ G4.2 adds the camera, pose detection and a live skeleton, so it needs **build 2*
 5. **Live sets:** do 2-3 sets each of squats, split squats, RDLs, and standing and seated calf raises, side-on. Watch whether the heel and toe dots stay on your foot and the knee angle in the top panel looks right.
 6. Put the exported files on the PC and tell me where they are. I'll read them and propose the targets.
 
-The screen stays awake during a run. Closing it mid-run saves what it has, marked as stopped. Each run also saves itself every 30 seconds.
+The screen stays awake during a run. Keep Tracker Dev open until it ends: switching apps or locking the phone for more than 10 seconds stops the run and marks it as stopped, since the numbers can't be measured across the gap.
+
+Every run is saved on the phone when it ends. Closing the screen mid-run saves what it has, marked as stopped, and a run also saves itself every 30 seconds in case iOS closes the app. If you forgot to export one, open **Saved runs on this phone** above Settings: each saved file has its own Export button.
 
 ## When a new build is needed
 

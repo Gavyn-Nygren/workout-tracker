@@ -45,7 +45,7 @@ export function describeSchedule(schedule: PlanSchedule): string {
   const days = trainingDays(schedule);
   if (schedule.type === 'rotating') return `Rotating · ${plural(days.workouts ?? 0, 'workout')} in a ${days.cycleLength}-day cycle`;
   const base = `${plural(days.count, 'day')} a week`;
-  return schedule.type === 'fixed' ? `${schedule.weeks} weeks · ${base}` : `Weekly · ${base}`;
+  return schedule.type === 'fixed' ? `${plural(schedule.weeks, 'week')} · ${base}` : `Weekly · ${base}`;
 }
 
 /**

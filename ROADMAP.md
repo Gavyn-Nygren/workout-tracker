@@ -4,7 +4,7 @@ Work goals for building the Exercise Tracker. [exercise-tracker-draft.md](exerci
 
 **Priority: get the look right first, then add functionality.** Phases 0-2 build every screen with fake data so the design can be reviewed and approved on an iPhone before any real logic exists.
 
-**Current goal:** G4.2 (camera stack spike), on the `g4.2-spike` branch. The camera, pose plugin and spike screen are built and compile on a GitHub Mac; next the owner makes Tracker Dev build 2 and runs the spike ([DEV_BUILD.md](DEV_BUILD.md) step 10), and the exported numbers set the targets. Still waiting for the owner's phone checks: G4.1 (DEV_BUILD.md step 9 and the codebase-review fixes) and the cycle editor (G3.7); build 2 carries all of them. The G3.13 starter programs are waiting for the owner's review (`CONTENT_REVIEW.md`).
+**Current goal:** G4.2 (camera stack spike), on the `g4.2-spike` branch. The camera, pose plugin and spike screen are built, and Tracker Dev build 2 is installed (2026-11-17). A second whole-codebase bug review is done and fixed; none of it needs a new build. Next the owner runs the spike ([DEV_BUILD.md](DEV_BUILD.md) step 10), R0 first, and the exported numbers set the targets. Still waiting for the owner's phone checks: G4.1 (DEV_BUILD.md step 9 and the codebase-review fixes) and the cycle editor (G3.7); build 2 carries all of them. The G3.13 starter programs are waiting for the owner's review (`CONTENT_REVIEW.md`).
 
 ## How we work
 
@@ -504,7 +504,33 @@ Everything works on one phone, offline, with no server.
   - *The clip recorder stopped for good after a recording error. It now restarts, waits for the video output to connect, and never leaves a stray recording.*
   - *Summaries left the R3 rests in the overlay and CPU figures. Rests are out now, seconds that straddle an engine load are skipped, and each step gets its own summary (R1's engines).*
   - *Apple Vision now stays on the same person instead of taking whichever result comes first.*
-- [ ] Owner: Tracker Dev build 2, then R0-R4 and live sets of each movement family (DEV_BUILD.md step 10), exporting each run.
+- [x] A second whole-codebase bug review before the phone runs (owner's request, 2026-11-17): ten reviewers, one per area, then each finding checked against the code before its fix. 40 findings (5 medium, 35 low, none severe), all real, all fixed with tests (1825 passing). No fix needs a new build.
+  - *Camera spike:*
+    - *A run saved on close, by autosave, or left unexported couldn't be exported. Saved runs are now listed on the screen, each with Export.*
+    - *Camera seconds were filed under the wrong step: the pose-off baseline (R4) reported pose-on CPU, and R3's rests reported frame rates. Each sample now records whether the camera was meant to be on, seconds that began before their step are skipped, and a run's last second is kept.*
+    - *A run kept counting after the app was suspended and was saved as completed. It now stops, marked as stopped.*
+    - *The report now says which engine really ran (a GPU that fell back to the CPU was invisible), the 1-second sampler no longer restarts when a setting changes, a step's heat label includes critical, and the brightness shown is the one saved.*
+    - *One plugin object is kept for the app's life, and the model is freed when pose detection is off or the screen closes, so memory readings aren't inflated by old engines. The camera's pressure level is shortened to one word.*
+  - *The app:*
+    - *"Update plan" after a workout dropped the wrong set when a warm-up or middle set had been deleted, and could save a one-exercise superset.*
+    - *Tapping PREVIOUS copied assistance into added weight (and the reverse), logging a wrong load and a false record.*
+    - *Date labels read a day early after the phone moved to a time zone further east with the app open.*
+    - *A workout about four weeks out could vanish after a push, a plan edit, Undo and a pause. Two pushes made in the same millisecond could be ordered wrongly (seen only as a test that failed one run in five).*
+    - *A reopened repeat or late workout vanished from Today, and Home's week dots disagreed with the ring.*
+    - *Goal titles kept the old unit's number after switching lb/kg; the goal form lost what was typed when the day changed.*
+    - *A workout's time estimate was fixed at 45 minutes for user-built workouts and never followed edits. It now follows the sets, and a workout with no sets has none. Plans saved earlier keep their old number until their next edit.*
+    - *Finish said "All sets logged" with an exercise skipped, a checked set could be saved with no reps, and the workout sheet flashed "No workout in progress" while closing.*
+    - *Smaller ones: onboarding double taps, VoiceOver reading units twice, a nameless new account greeted by the last one's name, the superset round rest reset to 1:30, "1 weeks", a 5 kg default step on bodyweight exercises, exercise history repeating a month header, and the Bodyweight header keeping a VoiceOver-picked weigh-in.*
+    - *Screens now read link params through one hook, `useRouteParams`, and a test keeps it that way: a link with a repeated key crashed the workout summary and showed "not found" elsewhere.*
+  - *Left as they are: a reopened workout that is also the one being progressed from (no realistic case found), un-checking a set leaves its rest running (the spec doesn't say), and two more lint notes of a kind the Bodyweight screen already had.*
+  - *Expo has published patch updates for 18 SDK 58 packages since build 2. They change native code, so they wait for the next build.*
+- [x] Owner: Tracker Dev build 2 is made and installed (2026-11-17).
+- [ ] Owner: R0 first, then R1-R4 and live sets of each movement family (DEV_BUILD.md step 10), exporting each run. While there, the phone checks from the review:
+  - *On any screen, date labels read right ("Today", weekdays, history months).*
+  - *PREVIOUS on a bodyweight exercise after an Assisted set; Finish with an exercise skipped; Finish then the summary opens without a "No workout in progress" flash.*
+  - *"Update plan" after deleting a warm-up set mid-workout keeps the working sets.*
+  - *A new workout shows no "~45 min" until it has sets, then a time that follows them.*
+  - *Onboarding: a double tap on Continue doesn't skip a question; VoiceOver reads "Bodyweight, pounds" once.*
 - [ ] Measure frame rate, latency, battery use, and heat (from the exported runs).
 - [ ] Set the analysis latency, battery, and storage targets the spec left open.
 - [ ] Go/no-go, then merge the branch.
@@ -512,6 +538,7 @@ Everything works on one phone, offline, with no server.
 ### G4.3 Capture flow
 
 - [ ] Real setup guide and framing/lighting checks (warn, but allow recording).
+- [ ] Give the pose plugin an unload call, and have it return the camera's pressure level as one word (the spike works around both from JavaScript, so they wait for the next build).
 - [ ] Portrait and landscape.
 - [ ] Countdown, auto-stop, and live rep count that pre-fills the set's reps.
 - [ ] On-device video storage.

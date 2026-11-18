@@ -16,6 +16,9 @@ export type SpikeRecording = { t: number; seconds: number; bytes: number; codec:
 /** The overlay and orientation choices on the screen, so a run's numbers can be tied to them. */
 export type SpikeScreenSettings = { orientationMode: string; points: string; swapQuarterTurns: boolean; flipMirror: boolean; fit: string };
 
+/** How the pose engine loaded. `config` holds what was asked for; this is what ran. */
+export type SpikeEngineState = { ok: boolean; delegateActive: string; loadMs: number; error?: string };
+
 export type SpikeDevice = { modelId: string | null; modelName: string | null; osVersion: string | null; formSupported: boolean };
 
 export type SpikeReportInput = {
@@ -26,6 +29,8 @@ export type SpikeReportInput = {
   device: SpikeDevice;
   conditions: SpikeConditions;
   config: SpikeConfig;
+  /** The engine as loaded when the report was saved; null with pose detection off or still loading. */
+  engine?: SpikeEngineState | null;
   screen: SpikeScreenSettings;
   /** What the camera settled on (frame rate, pixel format), if VisionCamera said. */
   session?: Record<string, string | number | boolean | null>;
@@ -45,6 +50,7 @@ export type SpikeReport = {
   device: SpikeDevice;
   conditions: SpikeConditions;
   config: SpikeConfig;
+  engine: SpikeEngineState | null;
   screen: SpikeScreenSettings;
   session?: Record<string, string | number | boolean | null>;
   summary: RunSummary;
@@ -73,6 +79,7 @@ export function buildReport(input: SpikeReportInput): SpikeReport {
     device: input.device,
     conditions: input.conditions,
     config: input.config,
+    engine: input.engine ?? null,
     screen: input.screen,
     session: input.session,
     summary: summarizeRun(input.samples),
@@ -89,4 +96,16 @@ export function reportFileName(createdAt: Date, presetId: RunId | 'manual'): str
   const two = (n: number) => String(n).padStart(2, '0');
   const date = `${createdAt.getFullYear()}-${two(createdAt.getMonth() + 1)}-${two(createdAt.getDate())}`;
   return `g42-${presetId}-${date}-${two(createdAt.getHours())}${two(createdAt.getMinutes())}.json`;
+}
+
+/** The run in progress saves itself under this name; a finished or stopped run removes it. */
+export const AUTOSAVE_NAME = 'g42-autosave.json';
+
+/**
+ * The spike's report files among a folder's file names, newest first by the date in the name.
+ * A leftover autosave (the app was closed by iOS mid-run) comes first.
+ */
+export function savedReportNames(names: readonly string[]): string[] {
+  const stamp = (name: string) => /(\d{4}-\d{2}-\d{2}-\d{4})\.json$/.exec(name)?.[1] ?? '9999';
+  return names.filter((name) => /^g42-.+\.json$/.test(name)).sort((a, b) => stamp(b).localeCompare(stamp(a)) || a.localeCompare(b));
 }

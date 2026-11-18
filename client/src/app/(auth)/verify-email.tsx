@@ -1,9 +1,10 @@
-import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Linking, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText, Button, Icon, useToast } from '@/components/ui';
 import { signIn } from '@/features/auth/authStore';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { firstParam } from '@/lib/params';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { readable } from '@/theme/layout';
@@ -15,7 +16,7 @@ const RESEND_SECONDS = 30;
 export default function VerifyEmailScreen() {
   const { colors } = useAppTheme();
   const toast = useToast();
-  const params = useLocalSearchParams<{ email?: string | string[]; name?: string | string[] }>();
+  const params = useRouteParams<'email' | 'name'>();
   // A link can leave the email out or repeat it, so read the first value.
   const email = firstParam(params.email);
   const name = firstParam(params.name);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -34,6 +34,18 @@ export function NumberField({ label, value, onChange, unit, decimal = false, pla
   const { fontScale } = useWindowDimensions();
   const [text, setText] = useState(formatNumber(value));
   const [focused, setFocused] = useState(false);
+  // A field removed while focused gets no blur event, so its removal reports the lost focus.
+  const focusedRef = useRef(false);
+  const onFocusChangeRef = useRef(onFocusChange);
+  useEffect(() => {
+    onFocusChangeRef.current = onFocusChange;
+  });
+  useEffect(
+    () => () => {
+      if (focusedRef.current) onFocusChangeRef.current?.(false);
+    },
+    [],
+  );
 
   // Follow outside changes (e.g. a stepper, or PREVIOUS copied in while this field is focused)
   // without clobbering what the user is typing.
@@ -56,10 +68,12 @@ export function NumberField({ label, value, onChange, unit, decimal = false, pla
           onChange(parseNumber(cleaned, decimal));
         }}
         onFocus={() => {
+          focusedRef.current = true;
           setFocused(true);
           onFocusChange?.(true);
         }}
         onBlur={() => {
+          focusedRef.current = false;
           setFocused(false);
           onFocusChange?.(false);
         }}

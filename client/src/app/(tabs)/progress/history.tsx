@@ -1,4 +1,4 @@
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { Fragment, memo, useCallback, useMemo } from 'react';
 import { Pressable, SectionList, StyleSheet, View, type SectionListRenderItem } from 'react-native';
 
@@ -8,6 +8,7 @@ import { localDateOf } from '@/data/dates';
 import { useExercises, useFormReports, usePreferences, useSessions } from '@/data/hooks';
 import { defaultPreferences } from '@/data/preferences';
 import type { Exercise, WorkoutSession } from '@/data/types';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { formatMonthDayYear, formatShortDateYear, plural } from '@/lib/format';
 import { reportAngle } from '@/features/home/goals';
 import { cardSegment } from '@/features/progress/cardSegment';
@@ -38,7 +39,7 @@ const NO_LOGS: ExerciseLog[] = [];
  * open quickly. Reopened workouts count as they were before the reopen.
  */
 export default function ExerciseHistoryScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id = '' } = useRouteParams<'id'>();
   const today = useToday();
   const sessionsQuery = useSessions();
   const exercisesQuery = useExercises();

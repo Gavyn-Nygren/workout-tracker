@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { useToday } from '@/data/DataProvider';
 import { addDays } from '@/data/dates';
 import { useExercises, useOccurrences, usePersonalRecords, usePlans, usePlanVersions, usePreferences, useSessions } from '@/data/hooks';
+import { beforeReopens } from '@/data/reopen';
 import type { Exercise } from '@/data/types';
 import { buildAgenda, type Agenda } from './agenda';
 
@@ -46,6 +47,13 @@ export function useAgenda() {
         : new Map(),
     [occurrences.data, sessions.data, plans.data, planVersions.data, today],
   );
+  // The same calendar with a reopened workout as it was before the reopen (reopen.ts), for Home's
+  // week dots, which count as the ring and streak do. The same map when no workout is reopened.
+  const countedAgenda = useMemo<Agenda>(() => {
+    const counted = sessions.data && beforeReopens(sessions.data);
+    if (!counted || counted === sessions.data || !occurrences.data || !plans.data) return agenda;
+    return buildAgenda({ occurrences: occurrences.data, sessions: counted, plans: plans.data, planVersions: planVersions.data, today });
+  }, [agenda, occurrences.data, sessions.data, plans.data, planVersions.data, today]);
   const exercisesById = exerciseMapOf(exercises.data ?? NO_EXERCISES);
   const planStatus = useMemo(() => new Map((plans.data ?? []).map((p) => [p.id, p.status])), [plans.data]);
 
@@ -53,6 +61,7 @@ export function useAgenda() {
     today,
     range,
     agenda,
+    countedAgenda,
     /** Each plan that still exists, by id: a deleted plan's workouts can stay on the calendar as history. */
     planStatus,
     exercisesById,

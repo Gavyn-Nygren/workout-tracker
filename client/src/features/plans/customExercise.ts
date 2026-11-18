@@ -14,6 +14,14 @@ export type CustomExerciseFields = {
 };
 
 /**
+ * The exercise the form may edit: the custom one with this id. A built-in's id (it can come from a
+ * link) finds nothing, since saving would store a custom copy under the built-in's id.
+ */
+export function editableExercise(exercises: readonly Exercise[], id: ID): Exercise | undefined {
+  return exercises.find((e) => e.id === id && e.source === 'custom');
+}
+
+/**
  * The custom exercise the form saves (spec 2.6), new or replacing `existing`. The linked built-in
  * `base` fills in muscles left blank and passes on form analysis, and an assisted machine's sets
  * start as assisted while the exercise counts bodyweight.

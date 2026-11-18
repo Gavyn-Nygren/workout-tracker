@@ -1,4 +1,4 @@
-import { addDays, fromISODate, startOfWeek } from '@/data/dates';
+import { addDays, startOfWeek } from '@/data/dates';
 import type { ISODate, RepTarget, UnitSystem, Weekday } from '@/data/types';
 import { kgToLb } from '@/data/units';
 
@@ -26,35 +26,42 @@ export function weekDates(date: ISODate, weekStartsOn: Weekday = 1): ISODate[] {
   return Array.from({ length: 7 }, (_, i) => addDays(first, i));
 }
 
-const weekdayLong = new Intl.DateTimeFormat('en-US', { weekday: 'long' });
-const weekdayShort = new Intl.DateTimeFormat('en-US', { weekday: 'short' });
-const monthDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
-const monthYear = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' });
-const longDate = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+// Date labels come from the date's numbers alone, through UTC, like the day math in data/dates. A
+// formatter keeps the time zone the phone had when it was built, so one in local time would show the
+// day before after a trip east with the app still open.
+const utcDate = (date: ISODate) => {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
+};
+const weekdayLong = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'UTC' });
+const weekdayShort = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' });
+const monthDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const monthYear = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const longDate = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
 const integer = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 
-export const formatWeekday = (date: ISODate) => weekdayLong.format(fromISODate(date));
-export const formatWeekdayShort = (date: ISODate) => weekdayShort.format(fromISODate(date));
+export const formatWeekday = (date: ISODate) => weekdayLong.format(utcDate(date));
+export const formatWeekdayShort = (date: ISODate) => weekdayShort.format(utcDate(date));
 /** "Oct 22" */
-export const formatMonthDay = (date: ISODate) => monthDay.format(fromISODate(date));
+export const formatMonthDay = (date: ISODate) => monthDay.format(utcDate(date));
 /** "Tue, Oct 20" */
 export const formatShortDate = (date: ISODate) => `${formatWeekdayShort(date)}, ${formatMonthDay(date)}`;
 /** "October 2026" */
-export const formatMonthYear = (date: ISODate) => monthYear.format(fromISODate(date));
+export const formatMonthYear = (date: ISODate) => monthYear.format(utcDate(date));
 /** "Thursday, October 22" (for VoiceOver labels) */
-export const formatLongDate = (date: ISODate) => longDate.format(fromISODate(date));
+export const formatLongDate = (date: ISODate) => longDate.format(utcDate(date));
 
 // The same dates with the year added when it isn't the year of `today` (a local date): "Oct 20" this
 // year, "Oct 20, 2025" before it. For history that can reach back past this year, in text and speech.
-const monthDayYear = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-const longDateYear = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+const monthDayYear = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+const longDateYear = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const thisYear = (date: ISODate, today: ISODate) => date.slice(0, 4) === today.slice(0, 4);
 /** "Oct 20", or "Oct 20, 2025" in another year. */
-export const formatMonthDayYear = (date: ISODate, today: ISODate) => (thisYear(date, today) ? formatMonthDay(date) : monthDayYear.format(fromISODate(date)));
+export const formatMonthDayYear = (date: ISODate, today: ISODate) => (thisYear(date, today) ? formatMonthDay(date) : monthDayYear.format(utcDate(date)));
 /** "Tue, Oct 20", or "Tue, Oct 20, 2025" in another year. */
 export const formatShortDateYear = (date: ISODate, today: ISODate) => `${formatWeekdayShort(date)}, ${formatMonthDayYear(date, today)}`;
 /** "Tuesday, October 20", or "Tuesday, October 20, 2025" in another year (for VoiceOver labels). */
-export const formatLongDateYear = (date: ISODate, today: ISODate) => (thisYear(date, today) ? formatLongDate(date) : longDateYear.format(fromISODate(date)));
+export const formatLongDateYear = (date: ISODate, today: ISODate) => (thisYear(date, today) ? formatLongDate(date) : longDateYear.format(utcDate(date)));
 
 export function unitLabel(units: UnitSystem): 'lb' | 'kg' {
   return units === 'imperial' ? 'lb' : 'kg';

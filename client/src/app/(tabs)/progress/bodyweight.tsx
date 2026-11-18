@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionSheetIOS, FlatList, Pressable, StyleSheet, View, type ListRenderItem } from 'react-native';
 
 import { LineChart, type ChartSeries } from '@/components/charts/LineChart';
@@ -9,7 +9,7 @@ import { succeeded, useBodyweight, useDeleteBodyweight, usePreferences } from '@
 import { defaultPreferences } from '@/data/preferences';
 import type { BodyweightEntry } from '@/data/types';
 import { formatLongDateYear, formatShortDateYear, plural } from '@/lib/format';
-import { bodyweightSeries, TREND_DAYS } from '@/features/progress/bodyweight';
+import { bodyweightSeries, selectedWeighIn, TREND_DAYS, type WeighInSelection } from '@/features/progress/bodyweight';
 import { cardSegment } from '@/features/progress/cardSegment';
 import { weighInRows, type WeighInRow } from '@/features/progress/logWeight';
 import { Change, Legend, RangeChips } from '@/features/progress/ProgressParts';
@@ -42,7 +42,10 @@ export default function BodyweightScreen() {
   const longRange = range === '1Y' || range === 'All';
   const units = (preferences.data ?? defaultPreferences).units;
   const entries = bodyweight.data ?? NO_ENTRIES;
-  const [selected, setSelected] = useState<Point | undefined>();
+  // The picked weigh-in is kept as its day and range, not a copy: a new range clears it (VoiceOver
+  // steps too), and it's read from the current points, so an edit or delete shows.
+  const [selection, setSelection] = useState<WeighInSelection | undefined>();
+  const onSelect = useCallback((point: Point | undefined) => setSelection(point && { range, date: point.date }), [range]);
   const [scrubbing, setScrubbing] = useState(false);
 
   // Worked out once per list of weigh-ins and range (cached in bodyweight.ts), not per scrub step.
@@ -62,6 +65,7 @@ export default function BodyweightScreen() {
   }, [points]);
 
   const latest = points[points.length - 1];
+  const selected = selectedWeighIn(points, selection, range);
   const shown = selected ?? latest;
   const shownTrend = shown ? trendByDate.get(shown.date) : undefined;
   const change = trend.length > 1 ? trend[trend.length - 1].value - trend[0].value : undefined;
@@ -91,6 +95,7 @@ export default function BodyweightScreen() {
     return (
       <View style={styles.stack}>
         <LineChart
+          key={range}
           series={series}
           primaryKey="weighins"
           // Neither way is better for bodyweight, so no extreme is labelled "Best".
@@ -99,7 +104,7 @@ export default function BodyweightScreen() {
           ticks={bodyweightTicks}
           timeAxis={longRange ? 'months' : 'ends'}
           today={today}
-          onSelect={setSelected}
+          onSelect={onSelect}
           onScrubbingChange={setScrubbing}
           label={label}
           describePoint={describePoint}
@@ -113,14 +118,16 @@ export default function BodyweightScreen() {
         />
       </View>
     );
-  }, [points, runs, trend, stats, colors, speak, formatValue, describePoint, longRange, today]);
+  }, [points, runs, trend, stats, colors, speak, formatValue, describePoint, longRange, today, range, onSelect]);
 
   const remove = async (entry: BodyweightEntry) => {
     if (!(await succeeded(deleteEntry.mutateAsync(entry.id)))) return;
     toast.show({ message: 'Weigh-in deleted.' });
   };
   const removeRef = useRef(remove);
-  removeRef.current = remove;
+  useEffect(() => {
+    removeRef.current = remove;
+  });
   const confirmDelete = useCallback(
     (entry: BodyweightEntry) =>
       ActionSheetIOS.showActionSheetWithOptions(

@@ -121,6 +121,30 @@ describe('History sessions', () => {
     );
   });
 
+  test('lists by date when a trip put the finish times in another order, with one header per month', () => {
+    const sets = [entry('ex_back_squat', [lift(100, 5)])];
+    const september = session('2026-09-20', sets);
+    // Finished in Tokyo just after midnight on Oct 1, then in Los Angeles that evening, Sep 30 there.
+    const tokyo = session('2026-10-01', sets, { completedAt: '2026-09-30T15:30:00Z' });
+    const losAngeles = session('2026-09-30', sets, { completedAt: '2026-10-01T01:00:00Z' });
+    // Two on one day stay in finish order, the later one first.
+    const morning = session('2026-10-03', sets, {}, '08:00:00');
+    const evening = session('2026-10-03', sets, {}, '18:00:00');
+    const rows = historySessions(logsOf('ex_back_squat', [evening, losAngeles, september, morning, tokyo]), squat, 'metric', today);
+    assert.deepEqual(
+      rows.map((r) => r.sessionId),
+      [evening.id, morning.id, tokyo.id, losAngeles.id, september.id],
+    );
+    const months = historyMonths(rows);
+    assert.deepEqual(
+      months.map((m) => [m.key, m.title, m.data.map((r) => r.date)]),
+      [
+        ['2026-10', 'October 2026', ['2026-10-03', '2026-10-03', '2026-10-01']],
+        ['2026-09', 'September 2026', ['2026-09-30', '2026-09-20']],
+      ],
+    );
+  });
+
   test('the marker key lists only the markers used', () => {
     assert.equal(markLegend(logsOf('ex_back_squat', sessions)), 'w warm-up · d drop set · p partial reps · + AMRAP');
     assert.equal(markLegend(logsOf('ex_back_squat', [session('2026-10-01', [entry('ex_back_squat', [lift(100, 5)])])])), undefined);

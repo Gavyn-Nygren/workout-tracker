@@ -12,6 +12,7 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { typography } from '@/theme/tokens';
 import {
   areaPath,
+  dataSignature,
   dotsPath,
   lineRuns,
   linePath,
@@ -148,17 +149,7 @@ function LineChartView({
   const points = primary?.points ?? NO_POINTS;
 
   // The selection belongs to the data it was made on: a new metric, range or history clears it.
-  const signature = useMemo(
-    () =>
-      series
-        .map((s) => {
-          const a = s.points[0];
-          const b = s.points[s.points.length - 1];
-          return `${s.key}:${s.points.length}:${a?.date}:${a?.value}:${b?.date}:${b?.value}:${b?.sessionId}`;
-        })
-        .join('|'),
-    [series],
-  );
+  const signature = useMemo(() => dataSignature(series), [series]);
   const [selection, setSelection] = useState<{ signature: string; index: number } | undefined>();
   const selected = selection && selection.signature === signature && selection.index < points.length ? selection.index : undefined;
   const onSelectRef = useRef(onSelect);
@@ -388,6 +379,8 @@ function LineChartView({
   useEffect(
     () => () => {
       if (gesture.current.timer) clearTimeout(gesture.current.timer);
+      // A VoiceOver step has no release to clear it, so a chart that goes away clears the screen's readout.
+      if (selectedRef.current !== undefined) onSelectRef.current?.(undefined);
     },
     [],
   );

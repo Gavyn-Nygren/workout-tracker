@@ -40,7 +40,8 @@ export default function ProfileScreen() {
   const notificationPermission = useNotificationPermission();
   const notificationTools = useNotificationDevTools();
   const auth = authStore.use();
-  const account = { name: auth.name, method: auth.method === 'apple' ? 'Signed in with Apple' : auth.email ?? 'Signed in with email' };
+  // The first name is optional at sign-up.
+  const account = { name: auth.name || 'Your account', method: auth.method === 'apple' ? 'Signed in with Apple' : auth.email ?? 'Signed in with email' };
   const { data: sessions } = useSessions();
   const { data: streak } = useStreak();
   // Bodyweight can always be added here (it's asked once at first sign-in, never during workouts).

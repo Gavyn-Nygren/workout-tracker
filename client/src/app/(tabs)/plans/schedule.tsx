@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActionSheetIOS, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -9,6 +9,7 @@ import { defaultPreferences } from '@/data/preferences';
 import { cycleSteps, weekPattern } from '@/data/schedule';
 import type { ID, Plan, PlanShift, PlanWorkout, ScheduledOccurrence, Weekday } from '@/data/types';
 import { ReorderList } from '@/features/workout/ReorderList';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { plural, WEEKDAY_LONG, WEEKDAY_SHORT, weekdayOrder } from '@/lib/format';
 import { addDayPrompt, cycleDayNames, cycleDaySubtitle, cycleDayTitle, deleteDayPrompt, nameList } from '@/features/plans/cycleLabels';
 import { addCycleDay, deleteCycleDay, moveCycleDay, setProgramWeeks, toggleCycleWorkout, toggleWeekday } from '@/features/plans/planEdits';
@@ -19,7 +20,7 @@ import { readable, useTextScale } from '@/theme/layout';
 
 /** Edit when a plan's workouts happen. Saves immediately; the calendar updates from today forward. */
 export default function ScheduleScreen() {
-  const { plan: planId } = useLocalSearchParams<{ plan: string }>();
+  const { plan: planId = '' } = useRouteParams<'plan'>();
   const planQuery = usePlan(planId);
   const savePlan = useSavePlan();
   const [dragging, setDragging] = useState(false);

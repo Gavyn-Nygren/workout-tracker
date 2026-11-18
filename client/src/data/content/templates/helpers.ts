@@ -262,10 +262,28 @@ export type EstimateBlock = {
 
 /**
  * A workout's minutes: estimateSeconds() plus 5 minutes, rounded to the nearest 5. What the
- * catalog's `estimatedMinutes` must equal (the validator recomputes it).
+ * catalog's `estimatedMinutes` must equal (the validator recomputes it). Plan edits use it too
+ * (planEdits.ts); without `exercisesById` it reads the built-in library.
  */
-export function estimateMinutes(blocks: readonly EstimateBlock[], exercisesById: ReadonlyMap<ID, Pick<Exercise, 'category'>>): number {
+export function estimateMinutes(blocks: readonly EstimateBlock[], exercisesById: ReadonlyMap<ID, Pick<Exercise, 'category'>> = LIBRARY): number {
   return Math.round((estimateSeconds(blocks, exercisesById) / 60 + SETUP_MIN) / 5) * 5;
+}
+
+/**
+ * Exercises by id, for the time estimate: an exercise's type picks its default rest. Without it
+ * only built-in exercises are known, and a custom one counts as compound.
+ */
+export type ExerciseLookup = ReadonlyMap<ID, Pick<Exercise, 'category'>>;
+
+/**
+ * The workout with its time estimate worked out from its sets and the default rests (spec 2.5),
+ * by the estimator the starter programs use, so a program's minutes only move when its sets do.
+ * A workout with no sets has no estimate.
+ */
+export function withEstimate(workout: PlanWorkout, exercises?: ExerciseLookup): PlanWorkout {
+  const { estimatedMinutes: _, ...rest } = workout;
+  const hasSets = workout.blocks.some((b) => b.exercises.some((e) => e.sets.length > 0));
+  return hasSets ? { ...rest, estimatedMinutes: estimateMinutes(workout.blocks, exercises) } : rest;
 }
 
 /**

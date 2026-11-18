@@ -20,6 +20,7 @@ import { RestTimerBar } from '@/features/workout/RestTimerBar';
 import { WorkoutHeader } from '@/features/workout/WorkoutHeader';
 import { lastTimes, previousSets } from '@/features/workout/history';
 import { canUndoSuggestion } from '@/features/workout/progression';
+import { finishPrompt, setName, setNumber, unfilledDoneSet, type ActiveWorkout, type SetCounts } from '@/features/workout/workoutReducer';
 import { coveredBelow, scrollOffsetToShow, settleDelayMs, SETTLE_MAX_MS } from '@/features/workout/scrollTarget';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
@@ -29,6 +30,12 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 /** The least the docked bar covers (default text size), in case it hasn't been measured yet. */
 const MIN_BAR_SPACE = 72;
 
+/** Spec 2.6: every logged set needs weight and reps (bodyweight sets only reps; holds a time). */
+function missingMessage(missing: 'duration' | 'load' | 'reps', where?: string): string {
+  const what = missing === 'duration' ? 'the hold time' : missing === 'load' ? 'weight and reps' : 'reps';
+  return `Enter ${what}${where ? ` for ${where}` : ''} first.`;
+}
+
 /** The active workout (roadmap G2.2), presented as a sheet that can be swiped down to minimize. */
 export default function ActiveWorkoutScreen() {
   const { colors, scheme } = useAppTheme();
@@ -36,7 +43,11 @@ export default function ActiveWorkoutScreen() {
   const toast = useToast();
   const haptics = useHaptics();
   const preferences = usePreferences().data ?? defaultPreferences;
-  const { workout, counts, prSetIds, exercisesById, history, dispatch, completeSet, uncompleteSet, rest, upNext, skipRest, end, finish: saveWorkout } = useActiveWorkout();
+  const { workout: liveWorkout, counts: liveCounts, prSetIds, exercisesById, history, dispatch, completeSet, uncompleteSet, rest, upNext, skipRest, end, finish: saveWorkout } = useActiveWorkout();
+  // Holds the workout on screen while the sheet closes after Finish or Discard, so "No workout in progress" doesn't flash.
+  const [leaving, setLeaving] = useState<{ workout: ActiveWorkout; counts: SetCounts } | null>(null);
+  const workout = liveWorkout ?? leaving?.workout ?? null;
+  const counts = liveWorkout ? liveCounts : (leaving?.counts ?? liveCounts);
   const reducedMotion = useReducedMotion();
   // Space the floating rest bar covers; it grows with the text size, so it's measured.
   const [restBarSpace, setRestBarSpace] = useState(0);
@@ -147,11 +158,10 @@ export default function ActiveWorkoutScreen() {
       return;
     }
     const exercise = exercisesById.get(entry.exerciseId);
-    // Spec 2.6: every logged set needs weight and reps (bodyweight sets only reps; holds a time).
     const missing = missingForCompletion(set, exercise);
     if (missing) {
       haptics.warning();
-      toast.show({ message: missing === 'duration' ? 'Enter the hold time first.' : missing === 'load' ? 'Enter weight and reps first.' : 'Enter reps first.', tone: 'warning' });
+      toast.show({ message: missingMessage(missing), tone: 'warning' });
       return;
     }
     // Without a weigh-in, a bodyweight set is logged with reps and added weight only, and stays out
@@ -203,29 +213,48 @@ export default function ActiveWorkoutScreen() {
   };
 
   const finish = () => {
-    const remaining = counts.total - counts.done;
+    // Finish or Discard is already saving.
+    if (leaving) return;
+    // A checked set whose numbers were cleared afterwards can't be saved as done.
+    const unfilled = unfilledDoneSet(session, exercisesById);
+    if (unfilled) {
+      const name = exercisesById.get(unfilled.entry.exerciseId)?.name ?? 'Exercise';
+      haptics.warning();
+      toast.show({ message: missingMessage(unfilled.missing, `${name} ${setName(unfilled.set.kind, setNumber(unfilled.entry.sets, unfilled.set)).toLowerCase()}`), tone: 'warning' });
+      return;
+    }
+    const prompt = finishPrompt(session);
     const close = async () => {
+      setLeaving({ workout, counts });
       // On failure the error toast shows (SaveErrorToasts) and the workout stays open, so nothing is lost.
       const saved = await saveWorkout();
-      if (!saved) return;
+      if (!saved) {
+        setLeaving(null);
+        return;
+      }
       // A reopened workout celebrates only the records and goals its edits added, and never offers plan changes.
       const params = saved.reopened
         ? { session: saved.session.id, reopened: '1', newRecords: String(saved.newRecordCount), newGoals: saved.newGoalIds.join(',') }
         : { session: saved.session.id, fresh: '1' };
       router.replace({ pathname: '/summary', params });
     };
-    if (counts.done === 0) {
+    if (prompt.kind === 'empty') {
       Alert.alert('No sets logged yet', 'Complete at least one set to save this workout, or discard it.', [
         { text: 'Keep going', style: 'cancel' },
         { text: 'Discard workout', style: 'destructive', onPress: discard },
       ]);
-    } else if (remaining > 0) {
-      Alert.alert('Finish as partial?', `${plural(remaining, 'set')} not logged. They'll be left out, and the workout will be saved as partial.`, [
+    } else if (prompt.kind === 'partial') {
+      // With every other set logged, a skipped exercise still makes the workout partial.
+      const message =
+        prompt.unlogged > 0
+          ? `${plural(prompt.unlogged, 'set')} not logged. They'll be left out, and the workout will be saved as partial.`
+          : `${plural(prompt.skipped, 'exercise')} skipped. The workout will be saved as partial.`;
+      Alert.alert('Finish as partial?', message, [
         { text: 'Keep going', style: 'cancel' },
         { text: 'Finish as partial', onPress: close },
       ]);
     } else {
-      Alert.alert('Finish workout?', `All ${plural(counts.total, 'set')} logged.`, [
+      Alert.alert('Finish workout?', `All ${plural(prompt.total, 'set')} logged.`, [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Finish', onPress: close },
       ]);
@@ -235,8 +264,13 @@ export default function ActiveWorkoutScreen() {
   const reopened = workout?.mode === 'reopen';
 
   async function discard() {
+    if (leaving || !workout) return;
+    setLeaving({ workout, counts });
     // On failure the error toast shows and the workout stays open.
-    if (!(await end())) return;
+    if (!(await end())) {
+      setLeaving(null);
+      return;
+    }
     router.back();
     toast.show({ message: reopened ? 'Changes discarded.' : 'Workout discarded.' });
   }

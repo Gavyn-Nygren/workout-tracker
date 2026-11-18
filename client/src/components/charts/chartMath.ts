@@ -33,6 +33,14 @@ export function lineRuns(points: readonly Pick<Point, 'date'>[], gaps?: ChartGap
     .map((s) => ({ from: s.points[0].i, to: s.points[s.points.length - 1].i, gap: s.gap }));
 }
 
+/**
+ * A string that changes whenever the plotted data does: every point of every series, not only the
+ * ends, so a weigh-in or workout edited in the middle counts. A chart's selection is dropped with it.
+ */
+export function dataSignature(series: readonly { key: string; points: readonly Pick<Point, 'date' | 'value' | 'sessionId'>[] }[]): string {
+  return series.map((s) => `${s.key}:${s.points.map((p) => `${p.date}:${p.value}:${p.sessionId}`).join(',')}`).join('|');
+}
+
 /** The time span an x axis covers, in ms (pointTime). */
 export type TimeDomain = { t0: number; t1: number };
 

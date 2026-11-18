@@ -254,6 +254,8 @@ describe('other records', () => {
   test('custom exercises are stored; built-ins ship with the app and can’t be edited', async () => {
     const builtin = (await repo.listExercises()).find((e) => e.source === 'builtin')!;
     await assert.rejects(repo.saveExercise({ ...builtin, name: 'Renamed' }), /Built-in/);
+    await assert.rejects(repo.saveExercise({ ...builtin, source: 'custom', name: 'A copy under the same id' }), /Built-in/);
+    assert.equal((await repo.listExercises()).filter((e) => e.id === builtin.id).length, 1);
     const at = `${TODAY}T08:00:00.000Z`;
     await repo.saveExercise({ ...builtin, id: 'custom_x', source: 'custom', name: 'My Lift', createdAt: at, updatedAt: at });
     assert.equal((await repo.getExercise('custom_x'))?.name, 'My Lift');

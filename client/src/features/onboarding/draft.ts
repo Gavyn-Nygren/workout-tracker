@@ -13,6 +13,21 @@ export function emptyAnswers(): OnboardingAnswers {
   return { limitations: [], limitationNote: '' };
 }
 
+/** The bodyweight question's title. The first name is optional at sign-up, so it can be empty. */
+export const weightTitle = (name: string) => `${name ? `Welcome, ${name}.` : 'Welcome.'} What do you weigh?`;
+
+/**
+ * How long a step's Continue and Skip ignore taps after it appears. They sit where the last
+ * step's did, so the second tap of a double tap would answer or skip a step nobody saw.
+ */
+export const DOUBLE_TAP_MS = 350;
+
+/** Whether a tap at `now` is too soon after the step appeared at `shownAt` (both ms). A clock set back never blocks. */
+export function isDoubleTap(now: number, shownAt: number): boolean {
+  const since = now - shownAt;
+  return since >= 0 && since < DOUBLE_TAP_MS;
+}
+
 /** The days stepper's starting position. It's only a draft: nothing is answered until Continue. */
 export const DAYS_DRAFT = 3;
 
@@ -75,9 +90,6 @@ const CM_PER_IN = 2.54;
 
 /** The height field's unit: in, or cm when Settings use kilograms. */
 export const heightUnit = (units: UnitSystem) => (units === 'imperial' ? 'in' : 'cm');
-
-/** The height field's spoken label. */
-export const heightLabel = (units: UnitSystem) => (units === 'imperial' ? 'Height in inches' : 'Height in centimetres');
 
 export function isPlausibleHeight(value: number | undefined, units: UnitSystem): value is number {
   if (value === undefined || !Number.isFinite(value)) return false;

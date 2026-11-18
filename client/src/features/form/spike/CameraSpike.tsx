@@ -22,7 +22,7 @@ import {
 } from 'react-native-vision-camera';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { createFormPose, type PoseConfigureResult, type PoseOrientationMode } from '../../../../modules/form-pose/src';
+import { createFormPose, type FormPose, type PoseConfigureResult, type PoseOrientationMode } from '../../../../modules/form-pose/src';
 import { AppText, Button } from '@/components/ui';
 import { shareText } from '@/features/settings/shareFile';
 import { SchemeOverride, useAppTheme } from '@/theme/ThemeProvider';
@@ -36,8 +36,10 @@ import {
   closeUiWindow,
   cpuPercent,
   emptyDrops,
+  isSettling,
   newCameraWindow,
   newUiWindow,
+  pressureName,
   recordFrame,
   recordUiTick,
   summarizeRun,
@@ -52,7 +54,7 @@ import {
   type UiWindow,
 } from './metrics';
 import { configForStep, DEFAULT_CONFIG, describeConfig, presetById, stepAt, totalSeconds, type RunId, type RunPreset, type SpikeConfig } from './protocol';
-import { buildReport, reportFileName, type SpikeConditions, type SpikeEvent, type SpikeRecording, type SpikeScreenSettings } from './report';
+import { AUTOSAVE_NAME, buildReport, reportFileName, savedReportNames, type SpikeConditions, type SpikeEvent, type SpikeRecording, type SpikeScreenSettings } from './report';
 import { SkeletonOverlay, type LivePose, type OverlaySettings } from './SkeletonOverlay';
 import { SpikeControls, SpikeReadout, type CalibrationReading, type OverlayChoice, type SpikeView } from './SpikePanels';
 import { useClipRecorder, type FinishedClip } from './useClipRecorder';
@@ -80,6 +82,39 @@ export type ActiveRun = {
 export type FinishedRun = { name: string; json: string; summary: RunSummary; steps: StepSummary[]; completed: boolean; presetTitle: string };
 
 const MIN_CONFIDENCE = 0.5;
+/** The sampler's tick is this late only when iOS suspended the app (a heavy model load takes a few seconds). */
+const SUSPENDED_GAP_MS = 10_000;
+
+/**
+ * One plugin object for the app's life. The camera thread's runtime keeps hold of whatever plugin
+ * its frame callback captured, so a new one per screen would leave each old engine loaded.
+ */
+let sharedFormPose: FormPose | undefined;
+function formPoseOnce(): FormPose {
+  sharedFormPose ??= createFormPose();
+  return sharedFormPose;
+}
+
+/**
+ * Frees the MediaPipe model. The plugin has no unload call yet, so this swaps in the Apple Vision
+ * engine, which holds no model of its own.
+ */
+function unloadEngine(formPose: FormPose): void {
+  try {
+    formPose.configure({ engine: 'vision', model: 'lite', delegate: 'cpu', orientationMode: 'frame', minConfidence: MIN_CONFIDENCE });
+  } catch {
+    // Nothing to free.
+  }
+}
+
+/** The report files saved on this phone, newest first. */
+function listSavedRuns(): string[] {
+  try {
+    return savedReportNames(Paths.document.list().map((entry) => entry.name));
+  } catch {
+    return [];
+  }
+}
 
 /**
  * Developer → Camera spike (roadmap G4.2). VisionCamera with the form-pose plugin on the camera
@@ -100,7 +135,7 @@ function Spike() {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const permission = useCameraPermission();
-  const formPose = useMemo(() => createFormPose(), []);
+  const formPose = useMemo(() => formPoseOnce(), []);
   const cameraRef = useRef<CameraRef>(null);
   const mountedAt = useRef(0);
   useEffect(() => {
@@ -112,10 +147,11 @@ function Spike() {
   const [orientationMode, setOrientationMode] = useState<PoseOrientationMode>('frame');
   const [overlay, setOverlay] = useState<OverlayChoice>({ space: 'auto', swapQuarterTurns: false, flipMirror: false, fit: 'cover' });
   const [viewSize, setViewSize] = useState({ width: 0, height: 0 });
-  const [conditions, setConditions] = useState<SpikeConditions>({ roomC: 22, inCase: true });
+  const [conditions, setConditions] = useState<SpikeConditions>({ roomC: 22, inCase: true, brightnessPercent: 50 });
   const [run, setRun] = useState<ActiveRun | null>(null);
   const runRef = useRef<ActiveRun | null>(null);
   const [lastRun, setLastRun] = useState<FinishedRun | null>(null);
+  const [savedRuns, setSavedRuns] = useState<string[]>(listSavedRuns);
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [cameraRunning, setCameraRunning] = useState(false);
 
@@ -155,11 +191,15 @@ function Spike() {
   const previousPerf = useRef<PerfReading | undefined>(undefined);
   const battery = useRef<{ level: number; charging: boolean } | undefined>(undefined);
   const lastThermal = useRef<number | undefined>(undefined);
-  // Host time the engine finished (re)loading: camera seconds that began earlier are settling.
+  // Host times the engine finished (re)loading and the run's step began: seconds that began
+  // before either are settling.
   const configuredAt = useRef(0);
-  const latest = useRef({ effective, overlay, pointSpace, viewSize, orientationMode });
+  const stepStartedAt = useRef(0);
+  const lastTickAt = useRef(0);
+  const lastAutosaveAt = useRef(0);
+  const latest = useRef({ effective, overlay, pointSpace, viewSize, orientationMode, conditions, session, engine, appActive });
   useEffect(() => {
-    latest.current = { effective, overlay, pointSpace, viewSize, orientationMode };
+    latest.current = { effective, overlay, pointSpace, viewSize, orientationMode, conditions, session, engine, appActive };
   });
 
   const elapsedNow = useCallback(() => (Date.now() - (runRef.current?.startedAt ?? mountedAt.current)) / 1000, []);
@@ -293,7 +333,11 @@ function Spike() {
   // Loading a model blocks the JS thread briefly, so it waits a tick: the readout shows
   // "Loading the engine…" first.
   useEffect(() => {
-    if (!effective.pose) return;
+    if (!effective.pose) {
+      // The pose-off baseline shouldn't carry a loaded model.
+      unloadEngine(formPose);
+      return;
+    }
     const timer = setTimeout(() => {
       const result = formPose.configure({ engine: effective.engine, model: effective.model, delegate: effective.delegate, orientationMode, minConfidence: MIN_CONFIDENCE });
       configuredAt.current = formPose.hostTimeMs;
@@ -303,6 +347,13 @@ function Spike() {
     }, 0);
     return () => clearTimeout(timer);
   }, [formPose, effective.pose, effective.engine, effective.model, effective.delegate, orientationMode, engineKey, logEvent]);
+  useEffect(() => () => unloadEngine(formPose), [formPose]);
+
+  // With the camera off (a rest, or the app away) the last pose is stale: clear it, so no frozen
+  // skeleton or angles show.
+  useEffect(() => {
+    if (!cameraOn || !effective.pose) pose.set(null);
+  }, [cameraOn, effective.pose, pose]);
 
   const onClip = useCallback(
     (clip: FinishedClip) => {
@@ -374,10 +425,11 @@ function Spike() {
         presetTitle: active.preset.title,
         appVersion: Constants.expoConfig?.version ?? null,
         device: { modelId: Device.modelId ?? null, modelName: Device.modelName ?? null, osVersion: Device.osVersion ?? null, formSupported: isFormAnalysisSupported() },
-        conditions,
+        conditions: latest.current.conditions,
         config: active.base,
+        engine: latest.current.effective.pose && latest.current.engine ? latest.current.engine : null,
         screen: screenSettings(),
-        session,
+        session: latest.current.session,
         events: active.events,
         recordings: active.recordings,
         samples: active.samples,
@@ -398,20 +450,31 @@ function Spike() {
       }
       return { name, json, summary: report.summary, steps: report.steps, completed, presetTitle: active.preset.title };
     },
-    [conditions, session, screenSettings],
+    [screenSettings],
   );
 
+  const deleteAutosave = useCallback(() => {
+    try {
+      new File(Paths.document, AUTOSAVE_NAME).delete();
+    } catch {
+      // No autosave to remove.
+    }
+  }, []);
+
   const finishRun = useCallback(
-    (completed: boolean) => {
+    (completed: boolean, why?: string) => {
       const active = runRef.current;
       if (!active) return;
-      active.events.push({ t: Math.round(elapsedNow()), kind: 'end', detail: completed ? 'Finished' : 'Stopped' });
+      active.events.push({ t: Math.round(elapsedNow()), kind: 'end', detail: why ?? (completed ? 'Finished' : 'Stopped') });
       const finished = saveReport(active, completed);
+      deleteAutosave();
       runRef.current = null;
       setRun(null);
       setLastRun(finished);
+      setSavedRuns(listSavedRuns());
+      if (why) setProblem(why);
     },
-    [elapsedNow, saveReport],
+    [elapsedNow, saveReport, deleteAutosave],
   );
 
   const startRun = useCallback(
@@ -427,54 +490,66 @@ function Spike() {
         recordings: [],
       };
       active.events.push({ t: 0, kind: 'step', detail: preset.steps[0].label });
+      // The engine as it stands: a run with the same settings doesn't reload it, so nothing else would say.
+      if (configForStep(config, preset.steps[0]).pose && engine) {
+        active.events.push({ t: 0, kind: 'engine', detail: `Already loaded: ${engine.ok ? `${config.engine} ${config.model} on ${engine.delegateActive}` : `failed, ${engine.error ?? 'unknown error'}`}` });
+      }
+      // Numbers measured before the run began stay out of it.
+      pendingCam.current = undefined;
+      drops.current = emptyDrops();
+      stepStartedAt.current = formPose.hostTimeMs;
+      lastTickAt.current = Date.now();
+      lastAutosaveAt.current = 0;
       runRef.current = active;
       setRun(active);
       setLastRun(null);
       setProblem(null);
       setCameraProblem(null);
     },
-    [config],
+    [config, engine, formPose],
   );
 
   // A run that's still going when the screen closes is saved as stopped.
-  const saveOnClose = useRef(saveReport);
-  useEffect(() => {
-    saveOnClose.current = saveReport;
-  }, [saveReport]);
   useEffect(
     () => () => {
       const active = runRef.current;
-      if (active) saveOnClose.current(active, false);
+      if (!active) return;
+      active.events.push({ t: Math.round(elapsedNow()), kind: 'end', detail: 'Stopped: the screen was closed' });
+      saveReport(active, false);
+      deleteAutosave();
+      runRef.current = null;
     },
-    [],
+    [elapsedNow, saveReport, deleteAutosave],
   );
 
   // MARK: The 1-second sampler
 
+  // Everything it calls is stable, so the interval lives as long as the screen: a restart would
+  // skip a second.
   useEffect(() => {
     const timer = setInterval(() => {
       const active = runRef.current;
-      const elapsed = elapsedNow();
-      // The second that just ended ran under the step that was current, so it keeps that label.
-      const sampleStep = active ? active.preset.steps[active.stepIndex].label : 'Manual';
-
-      // Advance the run.
-      if (active) {
-        const position = stepAt(active.preset, elapsed);
-        if (!position) {
-          finishRun(true);
-          return;
-        }
-        if (position.index !== active.stepIndex) {
-          active.stepIndex = position.index;
-          active.events.push({ t: Math.round(elapsed), kind: 'step', detail: position.step.label });
-          setRun({ ...active });
-        }
+      const now = Date.now();
+      // iOS stops timers while the app is suspended. A run can't be measured across that gap, so
+      // it ends as stopped rather than jumping ahead.
+      if (active && now - lastTickAt.current > SUSPENDED_GAP_MS) {
+        finishRun(false, `Stopped: the app was paused for ${Math.round((now - lastTickAt.current) / 1000)} s`);
+        lastTickAt.current = now;
+        return;
       }
+      lastTickAt.current = now;
+      const elapsed = elapsedNow();
+      // The second that just ended ran under the step that was current, so it keeps that step's
+      // label, camera state and start time.
+      const sampleStep = active ? active.preset.steps[active.stepIndex] : undefined;
+      const boundary = Math.max(configuredAt.current, stepStartedAt.current);
 
       let perf: PerfReading | undefined;
+      let hostNow = NaN;
       try {
-        perf = formPose.perfSnapshot(latest.current.effective.camera);
+        const snapshot = formPose.perfSnapshot(latest.current.effective.camera);
+        perf = { ...snapshot, pressureLevel: pressureName(snapshot.pressureLevel) };
+        hostNow = perf.hostMs;
       } catch {
         perf = undefined;
       }
@@ -483,6 +558,19 @@ function Spike() {
       if (perf && perf.thermalState !== lastThermal.current) {
         if (lastThermal.current !== undefined) logEvent('thermal', `Thermal state ${perf.thermalState}`);
         lastThermal.current = perf.thermalState;
+      }
+
+      // Advance the run. Its last second is still sampled below, then the run ends.
+      let ended = false;
+      if (active) {
+        const position = stepAt(active.preset, elapsed);
+        if (!position) ended = true;
+        else if (position.index !== active.stepIndex) {
+          active.stepIndex = position.index;
+          active.events.push({ t: Math.round(elapsed), kind: 'step', detail: position.step.label });
+          if (Number.isFinite(hostNow)) stepStartedAt.current = hostNow;
+          setRun({ ...active });
+        }
       }
 
       const cam = pendingCam.current;
@@ -498,9 +586,10 @@ function Spike() {
       const t = Math.round(elapsed * 10) / 10;
       const sample: SpikeSample = {
         t,
-        step: sampleStep,
+        step: sampleStep ? sampleStep.label : 'Manual',
         cam,
-        settling: cam ? cam.atMs - cam.seconds * 1000 < configuredAt.current : undefined,
+        cameraOn: (sampleStep ? sampleStep.cameraOn : true) && latest.current.appActive,
+        settling: cam || Number.isFinite(hostNow) ? isSettling(cam, hostNow, boundary) : undefined,
         ui,
         drops: sampleDrops,
         perf,
@@ -509,7 +598,10 @@ function Spike() {
       };
       if (active) {
         active.samples.push(sample);
-        if (Math.round(elapsed) % 30 === 0) saveReport(active, false, 'g42-autosave.json');
+        if (!ended && elapsed - lastAutosaveAt.current >= 30) {
+          lastAutosaveAt.current = elapsed;
+          saveReport(active, false, AUTOSAVE_NAME);
+        }
       }
       setView((previous) => ({
         elapsed,
@@ -521,6 +613,7 @@ function Spike() {
         battery: sample.battery ?? previous.battery,
         runSummary: active && Math.round(elapsed) % 5 === 0 ? summarizeRun(active.samples) : previous.runSummary,
       }));
+      if (ended) finishRun(true);
     }, 1000);
     return () => clearInterval(timer);
   }, [elapsedNow, finishRun, formPose, logEvent, saveReport, uiSecond]);
@@ -562,6 +655,15 @@ function Spike() {
       setProblem(`Export failed: ${String(e)}`);
     }
   }, [lastRun]);
+
+  // Runs from earlier (or cut short when the app closed) are read back from the phone.
+  const exportSaved = useCallback(async (name: string) => {
+    try {
+      await shareText(name, await new File(Paths.document, name).text(), 'application/json');
+    } catch (e) {
+      setProblem(`Export failed: ${String(e)}`);
+    }
+  }, []);
 
   if (!permission.hasPermission) {
     return (
@@ -605,7 +707,7 @@ function Spike() {
         onInterruptionStarted={(reason) => logEvent('interruption', `Camera interrupted: ${reason}`)}
         onInterruptionEnded={() => logEvent('interruption', 'Camera interruption ended')}
       />
-      {effective.pose && effective.overlay && <SkeletonOverlay pose={pose} settings={overlaySettings} />}
+      {effective.pose && effective.overlay && cameraOn && <SkeletonOverlay pose={pose} settings={overlaySettings} />}
       {!cameraOn && (
         <View style={[StyleSheet.absoluteFill, styles.cameraOff]} pointerEvents="none">
           <AppText variant="title3">{step && !step.cameraOn ? step.label : 'Camera off'}</AppText>
@@ -638,6 +740,8 @@ function Spike() {
           onConditions={setConditions}
           run={run}
           lastRun={lastRun}
+          savedRuns={savedRuns}
+          onExportSaved={(name) => void exportSaved(name)}
           onStartRun={startRun}
           onStopRun={() => finishRun(false)}
           onExport={() => void exportRun()}

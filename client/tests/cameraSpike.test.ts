@@ -12,20 +12,23 @@ import {
   closeUiWindow,
   cpuPercent,
   emptyDrops,
+  isSettling,
   megabytesPerMinute,
   newCameraWindow,
   newUiWindow,
   percentile,
+  pressureName,
   recordFrame,
   recordUiTick,
   summarizeRun,
   summarizeSteps,
   thermalTimeline,
   totalDrops,
+  worstThermal,
   type SpikeSample,
 } from '../src/features/form/spike/metrics';
 import { configForStep, DEFAULT_CONFIG, describeConfig, formatDuration, presetById, RUN_PRESETS, stepAt, totalSeconds } from '../src/features/form/spike/protocol';
-import { buildReport, REPORT_SCHEMA, reportFileName } from '../src/features/form/spike/report';
+import { AUTOSAVE_NAME, buildReport, REPORT_SCHEMA, reportFileName, savedReportNames } from '../src/features/form/spike/report';
 
 describe('percentiles', () => {
   test('nearest rank, ignoring NaN', () => {
@@ -104,6 +107,23 @@ describe('run numbers', () => {
     assert.deepEqual(t.firstReached, { nominal: 0, fair: 300, serious: 900 });
   });
 
+  test('the hottest state reached, critical included', () => {
+    assert.equal(worstThermal({ nominal: 0 }), 'nominal');
+    assert.equal(worstThermal({ nominal: 0, fair: 40, serious: 90 }), 'serious');
+    assert.equal(worstThermal({ critical: 0 }), 'critical');
+    assert.equal(worstThermal({ unknown: 0 }), 'unknown');
+    assert.equal(worstThermal({}), 'unknown');
+  });
+
+  test("the camera's pressure level is one short word", () => {
+    assert.equal(pressureName('AVCaptureSystemPressureLevelNominal'), 'nominal');
+    assert.equal(pressureName('AVCaptureSystemPressureLevelSerious'), 'serious');
+    assert.equal(pressureName('fair'), 'fair');
+    assert.equal(pressureName('unknown'), 'unknown');
+    assert.equal(pressureName(''), 'unknown');
+    assert.equal(pressureName(undefined), 'unknown');
+  });
+
   test('battery drain from stepped levels uses the first and last step', () => {
     // 5% steps: 80% until 200 s, 75% at 200 s, 70% at 1100 s → 5 points in 900 s = 20 %/h.
     const readings = [
@@ -179,7 +199,11 @@ describe('run numbers', () => {
 
 describe('run summaries with rests, engine changes and steps', () => {
   /** A second with the camera processing frames (or, with `frames: 0`, a camera-off rest). */
-  const second = (t: number, step: string, opts: { frames?: number; inferMs?: number; cpu?: number; settling?: boolean; size?: [number, number] } = {}): SpikeSample => {
+  const second = (
+    t: number,
+    step: string,
+    opts: { frames?: number; inferMs?: number; cpu?: number; settling?: boolean; size?: [number, number]; cameraOn?: boolean } = {},
+  ): SpikeSample => {
     const frames = opts.frames ?? 30;
     const w = newCameraWindow(t * 1000);
     for (let i = 0; i < frames; i++) {
@@ -194,6 +218,7 @@ describe('run summaries with rests, engine changes and steps', () => {
       drops: emptyDrops(),
       cpuPercent: opts.cpu ?? 90,
       settling: opts.settling,
+      cameraOn: opts.cameraOn,
     };
   };
 
@@ -203,6 +228,51 @@ describe('run summaries with rests, engine changes and steps', () => {
     assert.equal(s.overlayFps.median, 30);
     assert.equal(s.cpuPercent.median, 90);
     assert.equal(s.restCpuPercent.median, 5);
+  });
+
+  test('a pose-off run has no camera numbers, and its CPU is still the run CPU', () => {
+    // R4: the camera records, the plugin is off, so no second carries frames.
+    const samples = [0, 1, 2, 3].map((t) => second(t, 'Baseline', { frames: 0, cpu: 35, cameraOn: true }));
+    const s = summarizeRun(samples);
+    assert.equal(s.cpuPercent.median, 35);
+    assert.ok(Number.isNaN(s.restCpuPercent.median));
+    assert.ok(Number.isNaN(s.processedFps.median));
+  });
+
+  test("a camera second that arrives late, in a rest, isn't the rest's frame rate or CPU", () => {
+    const samples = [
+      second(0, 'Set 1', { cameraOn: true }),
+      second(1, 'Set 1', { cameraOn: true }),
+      // The camera's last window closes after the set ended: it began before the rest did.
+      second(2, 'Rest', { cameraOn: false, settling: true, cpu: 80 }),
+      second(3, 'Rest', { frames: 0, cameraOn: false, settling: false, cpu: 6 }),
+      second(4, 'Rest', { frames: 0, cameraOn: false, settling: false, cpu: 4 }),
+    ];
+    const s = summarizeRun(samples);
+    assert.equal(s.cpuPercent.median, 90);
+    assert.equal(s.restCpuPercent.median, 4);
+    const rest = summarizeSteps(samples)[1];
+    assert.equal(rest.step, 'Rest');
+    assert.ok(Number.isNaN(rest.summary.processedFps.median));
+  });
+
+  test('a camera-on second with no camera numbers still counts as working CPU', () => {
+    // Camera windows run a little over a second, so now and then a tick has none waiting.
+    const samples = [second(0, 'Soak', { cameraOn: true, cpu: 90 }), second(1, 'Soak', { frames: 0, cameraOn: true, cpu: 92 }), second(2, 'Soak', { cameraOn: true, cpu: 94 })];
+    const s = summarizeRun(samples);
+    assert.equal(s.cpuPercent.median, 92);
+    assert.ok(Number.isNaN(s.restCpuPercent.median));
+  });
+
+  test('which seconds are settling', () => {
+    // A camera second: its window began before the step did.
+    assert.equal(isSettling({ atMs: 10_500, seconds: 1 }, 10_600, 10_000), true);
+    assert.equal(isSettling({ atMs: 11_100, seconds: 1 }, 11_200, 10_000), false);
+    // No camera second: only when the load ended within the last half second.
+    assert.equal(isSettling(undefined, 10_100, 10_000), true);
+    assert.equal(isSettling(undefined, 11_000, 10_000), false);
+    // Nothing has loaded or started yet.
+    assert.equal(isSettling(undefined, 50_000, 0), false);
   });
 
   test('a second that straddles an engine change is left out', () => {
@@ -299,6 +369,19 @@ describe('export', () => {
   test('numbers that are missing become null, since JSON has no NaN', () => {
     const report = buildReport(input);
     assert.equal(report.summary.processedFps.median, null);
+  });
+
+  test('the engine that really ran is in the file', () => {
+    assert.equal(buildReport(input).engine, null);
+    const report = buildReport({ ...input, engine: { ok: true, delegateActive: 'cpu', loadMs: 412 } });
+    assert.equal(report.config.delegate, 'gpu');
+    assert.equal(report.engine?.delegateActive, 'cpu');
+  });
+
+  test('saved report files: only ours, newest first, a leftover autosave on top', () => {
+    const names = ['g42-R0-2026-11-18-0900.json', 'g42-R2-2026-11-19-1405.json', 'notes.txt', AUTOSAVE_NAME, 'g42-R1-2026-11-18-2010.json', 'SQLite'];
+    assert.deepEqual(savedReportNames(names), [AUTOSAVE_NAME, 'g42-R2-2026-11-19-1405.json', 'g42-R1-2026-11-18-2010.json', 'g42-R0-2026-11-18-0900.json']);
+    assert.deepEqual(savedReportNames([]), []);
   });
 
   test("the file name uses the phone's local time", () => {

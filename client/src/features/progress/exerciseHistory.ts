@@ -273,7 +273,8 @@ const listOf = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).jo
 
 /**
  * The sessions History lists, newest first: each finished workout (a reopened one as it was) with a
- * completed working set of the exercise, with every completed set in it.
+ * completed working set of the exercise, with every completed set in it. Newest by date, then by
+ * finish time: after a trip across time zones a later finish can have the earlier date.
  */
 export function historySessions(
   logs: readonly ExerciseLog[],
@@ -305,6 +306,8 @@ export function historySessions(
       accessibilityLabel: `${formatLongDateYear(log.date, today)}, ${name}${recordText}. ${counts}: ${spokenSets(sets)}.${best ? ` ${best.spoken}.` : ''}`,
     });
   }
+  // Already in order unless a time zone changed between two workouts; the sort keeps finish order within a day.
+  if (out.some((row, i) => i > 0 && out[i - 1].date < row.date)) out.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   return out;
 }
 

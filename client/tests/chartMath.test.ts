@@ -4,6 +4,7 @@ import { describe, test } from 'node:test';
 import {
   areaPath,
   compactTick,
+  dataSignature,
   dotsPath,
   lineRuns,
   linePath,
@@ -53,6 +54,34 @@ describe('line runs (gaps)', () => {
   test('exactly the limit apart is not a gap', () => {
     assert.deepEqual(lineRuns([p('2026-01-01'), p('2026-01-29')], { days: 28, draw: 'dashed' }), [{ from: 0, to: 1, gap: false }]);
     assert.equal(lineRuns([p('2026-01-01'), p('2026-01-30')], { days: 28, draw: 'dashed' }).length, 3);
+  });
+});
+
+describe('data signature', () => {
+  const weighIns = [
+    { date: '2026-09-01', value: 80 },
+    { date: '2026-09-06', value: 80.4 },
+    { date: '2026-09-20', value: 79.8 },
+  ];
+  const signatureOf = (points: { date: string; value: number; sessionId?: string }[]) => dataSignature([{ key: 'weighins', points }]);
+
+  test('the same data gives the same signature', () => {
+    assert.equal(signatureOf(weighIns), signatureOf(weighIns.map((w) => ({ ...w }))));
+  });
+
+  test('a point changed in the middle changes it, with the count and both ends the same', () => {
+    const base = signatureOf(weighIns);
+    assert.notEqual(signatureOf([weighIns[0], { date: '2026-09-06', value: 81 }, weighIns[2]]), base, 'value');
+    assert.notEqual(signatureOf([weighIns[0], { date: '2026-09-07', value: 80.4 }, weighIns[2]]), base, 'date');
+    assert.notEqual(signatureOf([weighIns[0], { ...weighIns[1], sessionId: 's2' }, weighIns[2]]), base, 'workout');
+  });
+
+  test('a point added or removed, or another series, changes it', () => {
+    const base = signatureOf(weighIns);
+    assert.notEqual(signatureOf(weighIns.slice(1)), base);
+    assert.notEqual(signatureOf([...weighIns, { date: '2026-09-21', value: 79.8 }]), base);
+    assert.notEqual(dataSignature([{ key: 'trend', points: weighIns }]), base);
+    assert.notEqual(dataSignature([{ key: 'weighins', points: weighIns }, { key: 'trend', points: [] }]), base);
   });
 });
 

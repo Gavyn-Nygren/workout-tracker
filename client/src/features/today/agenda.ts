@@ -1,5 +1,6 @@
 import { isWorkingSet, setVolumeKg } from '@/data/calculations';
 import { daysBetween } from '@/data/dates';
+import { isFinishedSession, isReopened } from '@/data/reopen';
 import type { Exercise, ISODate, PersonalRecord, Plan, PlanWorkout, ScheduledOccurrence, WorkoutSession } from '@/data/types';
 
 export type DayItemStatus = 'planned' | 'in_progress' | 'completed' | 'partial' | 'missed' | 'skipped';
@@ -86,7 +87,8 @@ export function buildAgenda(input: {
   }
 
   for (const session of sessions) {
-    if (session.status !== 'completed' || !session.completedDate) continue;
+    // A reopened workout stays on the day it was done (reopen.ts), in progress so its card offers Resume.
+    if (!isFinishedSession(session) || !session.completedDate) continue;
     const occurrence = session.occurrenceId ? occurrencesById.get(session.occurrenceId) : undefined;
     if (occurrence?.scheduledDate === session.completedDate) continue;
     const plan = session.planId ? (plansById.get(session.planId) ?? latestVersions.get(session.planId)) : undefined;
@@ -94,7 +96,7 @@ export function buildAgenda(input: {
       key: `${session.id}_extra`,
       date: session.completedDate,
       name: session.name,
-      status: session.completion === 'partial' ? 'partial' : 'completed',
+      status: isReopened(session) ? 'in_progress' : session.completion === 'partial' ? 'partial' : 'completed',
       plan,
       workout: plan?.workouts.find((w) => w.id === session.planWorkoutId),
       session,

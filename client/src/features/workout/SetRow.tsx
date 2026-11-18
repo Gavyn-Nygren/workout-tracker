@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 
 import { AppText, Icon, NumberField, PRBadge, SetTag, setTagLabel } from '@/components/ui';
+import { isPartialRepSet } from '@/data/calculations';
 import type { Exercise, LoggedSet, UnitSystem } from '@/data/types';
 import { effortLabel, loadField } from '@/data/logging';
 import { kgToLb, lbToKg } from '@/data/units';
@@ -10,6 +11,7 @@ import { formatLoadValue, plural } from '@/lib/format';
 import { DENSE_TEXT_MAX, useTextScale } from '@/theme/layout';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { motion, radius, spacing } from '@/theme/tokens';
+import { copyOfPrevious } from './history';
 import { setName } from './workoutReducer';
 
 /** Column widths at the default text size, shared by the table header and rows. */
@@ -97,7 +99,7 @@ export function SetRow({ set, number, previous, exercise, exerciseName, units, e
   const meta: string[] = [];
   if (set.rir !== undefined) meta.push(effortLabel(set.rir, effortScale));
   if (set.tempo) meta.push(`Tempo ${set.tempo}`);
-  if (set.partialReps) meta.push(`+${set.partialReps} partials`);
+  if (set.partialReps && isPartialRepSet(set)) meta.push(`+${set.partialReps} partials`);
   if (set.notes) meta.push(set.notes);
   const modifiers = set.modifiers;
   const showMeta = meta.length > 0 || modifiers.length > 0 || isPR;
@@ -110,10 +112,10 @@ export function SetRow({ set, number, previous, exercise, exerciseName, units, e
     : [load ? (assisted ? `${load} ${unitWord(units)} of assistance` : `${isBodyweight ? 'plus ' : ''}${load} ${unitWord(units)}`) : undefined, set.reps ? plural(set.reps, 'rep') : undefined];
   const checkLabel = [exerciseName, `${name.toLowerCase()}${kindSuffix}`, ...logged].filter(Boolean).join(', ');
 
-  const copyPrevious = () =>
-    previous &&
-    onChange(isHold ? { durationSec: previous.durationSec } : { [loadKey]: previous[loadField(exercise, previous.kind)], reps: previous.reps });
-  const previousA11y = previous ? `Last time ${spokenPrevious(previous, exercise, units)}. Copy into this set` : undefined;
+  // Null when last time's set can't be copied into this one (a timed hold against reps).
+  const copy = previous ? copyOfPrevious(set, previous, exercise) : null;
+  const copyPrevious = () => copy && onChange(copy);
+  const previousA11y = previous ? `Last time ${spokenPrevious(previous, exercise, units)}${copy ? '. Copy into this set' : ''}` : undefined;
 
   // Completing a set: the check pops and the green tint fades in (user's pick). Un-completing is instant.
   const reducedMotion = useReducedMotion();
@@ -163,7 +165,7 @@ export function SetRow({ set, number, previous, exercise, exerciseName, units, e
         {cols.stacked ? (
           <View style={styles.flex} />
         ) : previous ? (
-          <Pressable onPress={copyPrevious} disabled={done} accessibilityRole="button" accessibilityLabel={previousA11y} style={styles.previous}>
+          <Pressable onPress={copyPrevious} disabled={done || !copy} accessibilityRole="button" accessibilityLabel={previousA11y} style={styles.previous}>
             <AppText variant="subhead" tone="secondary" numeric numberOfLines={2} maxFontSizeMultiplier={DENSE_TEXT_MAX}>
               {previousLabel(previous, exercise, units)}
             </AppText>
@@ -216,7 +218,7 @@ export function SetRow({ set, number, previous, exercise, exerciseName, units, e
       {/* Large text: last time's numbers sit under the weight and reps fields, still tap to copy. */}
       {cols.stacked && previous && (
         <View style={[styles.lastLine, { width: cols.load + cols.reps + cols.check + cols.gap * 2 }]}>
-          <Pressable onPress={copyPrevious} disabled={done} accessibilityRole="button" accessibilityLabel={previousA11y} hitSlop={8}>
+          <Pressable onPress={copyPrevious} disabled={done || !copy} accessibilityRole="button" accessibilityLabel={previousA11y} hitSlop={8}>
             <AppText variant="footnote" tone="secondary" numeric maxFontSizeMultiplier={DENSE_TEXT_MAX}>
               {`Last ${previousLabel(previous, exercise, units)}`}
             </AppText>

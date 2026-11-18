@@ -1,17 +1,18 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText, Button, ErrorState, NotFoundState, ProgressBar, Skeleton } from '@/components/ui';
 import { useBadges } from '@/data/hooks';
 import { BADGE_CATEGORY_LABEL } from '@/features/home/badges';
 import { BadgeMedallion } from '@/features/home/HomeParts';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { formatShortDate } from '@/lib/format';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 
 /** A badge's details: how to earn it, then its earned date (and the ladder's next step), or progress toward it. */
 export default function BadgeSheet() {
-  const { key } = useLocalSearchParams<{ key: string }>();
+  const { key } = useRouteParams<'key'>();
   const { colors } = useAppTheme();
   // Only the badges read (the same cache Home uses): a badge sheet needs none of Home's other work.
   const badges = useBadges();

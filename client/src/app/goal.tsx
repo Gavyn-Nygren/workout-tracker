@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -22,8 +22,10 @@ import {
 import { succeeded, useBodyweight, useExercises, useFormReports, useGoals, useSaveGoal } from '@/data/hooks';
 import type { Exercise, FormMovementFamily, Goal, Joint, UnitSystem } from '@/data/types';
 import { kgToLb, lbToKg } from '@/data/units';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { formatAddedLoad, formatLoad, formatMonthDay, formatShortDate, plural, unitLabel } from '@/lib/format';
 import { newId } from '@/lib/id';
+import { goalTitle } from '@/features/home/goalTitle';
 import { useHomeData } from '@/features/home/useHomeData';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
@@ -45,7 +47,7 @@ const loadFieldOf = (exercise: Pick<Exercise, 'isBodyweight' | 'isAssisted'> | u
 
 /** Create or edit a goal (spec 2.9): lift, frequency, bodyweight, or form, with an optional deadline. */
 export default function GoalScreen() {
-  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { id } = useRouteParams<'id'>();
   const { colors } = useAppTheme();
   const home = useHomeData();
   // The reads the form uses (same cache as useHomeData), checked for errors. Goals only matter when editing.
@@ -59,9 +61,14 @@ export default function GoalScreen() {
     </View>
   );
 
+  // A new day reads the calendar again, which counts as loading. The form stays up through it, or
+  // everything typed would be lost; it reads `home.today` itself, so its dates follow the new day.
+  const [loaded, setLoaded] = useState(false);
+  if (!loaded && !home.isLoading) setLoaded(true);
+
   const failed = queries.filter((q) => q.error);
   if (failed.length) return shell(<ErrorState fill title={id ? "Couldn't load this goal" : "Couldn't load goal setup"} onRetry={() => failed.forEach((q) => q.refetch())} />);
-  if (home.isLoading) {
+  if (home.isLoading && !loaded) {
     return shell(
       <View style={[styles.content, readable]}>
         <Skeleton height={300} radius={radius.card} />
@@ -190,36 +197,16 @@ function GoalForm({ existing, home }: { existing?: Goal; home: ReturnType<typeof
     setLiftQuery('');
   };
 
-  const title = (() => {
-    const u = unitLabel(units);
-    switch (type) {
-      case 'lift': {
-        const name = liftExercise?.name ?? 'Lift';
-        if (liftKind === 'e1rm') return `${name} e1RM ${liftLoad ?? '?'} ${u}`;
-        if (loadField === 'load') return `${name} ${liftLoad ?? '?'} × ${liftReps}`;
-        // "Pull-Up × 10", "Pull-Up +25 lb × 8", "Assisted Dip −40 lb × 8".
-        if (!liftLoad) return `${name} × ${liftReps}${loadField === 'assistance' ? ', no assistance' : ''}`;
-        return `${name} ${loadField === 'assistance' ? '−' : '+'}${liftLoad} ${u} × ${liftReps}`;
-      }
-      case 'frequency':
-        return `Train ${perWeek}× per week`;
-      case 'bodyweight':
-        return `Reach ${targetWeight ?? '?'} ${u}`;
-      case 'form':
-        return `${formExercise?.name ?? 'Form'}: ${targetDeg}° ${joint} angle`;
-    }
-  })();
-
   const valid =
     (type === 'lift' && Boolean(liftExercise) && (addsToBodyweight || (liftLoad ?? 0) > 0)) ||
     type === 'frequency' ||
     (type === 'bodyweight' && (targetWeight ?? 0) > 0) ||
     (type === 'form' && Boolean(formExercise));
 
-  /** The goal as it would be saved at `now`. */
-  const buildGoal = (now: string, id: string): Goal => {
+  /** The goal's numbers as they would be saved at `now`, with the title still to write. */
+  const goalNumbers = (now: string, id: string): Goal => {
     const setAt = deadlineSetAt(now);
-    const base = { id, title, deadline: deadlineDate, ...(setAt ? { deadlineSetAt: setAt } : {}), createdAt: startedAt(now), updatedAt: now };
+    const base = { id, title: existing?.title ?? '', deadline: deadlineDate, ...(setAt ? { deadlineSetAt: setAt } : {}), createdAt: startedAt(now), updatedAt: now };
     if (type === 'lift') {
       const loadKg = liftTargetKg;
       return { ...base, type, exerciseId: liftExerciseId, target: liftKind === 'e1rm' ? { kind: 'e1rm', loadKg } : { kind: 'load_reps', loadKg, reps: liftReps } };
@@ -236,6 +223,12 @@ function GoalForm({ existing, home }: { existing?: Goal; home: ReturnType<typeof
     const startDeg = keepStart ? existing.startDeg : currentAngle !== undefined ? Math.round(currentAngle) : undefined;
     return { ...base, type, exerciseId: formExerciseId, joint, targetDeg, ...(startDeg !== undefined ? { startDeg } : {}) };
   };
+  /** The goal as it would be saved at `now`. Its title is written from its numbers, as every screen shows it (goalTitle.ts). */
+  const buildGoal = (now: string, id: string): Goal => {
+    const goal = goalNumbers(now, id);
+    return { ...goal, title: goalTitle(goal, home.exercisesById, units) };
+  };
+  const title = buildGoal(new Date().toISOString(), existing?.id ?? 'new').title;
 
   // Lift hint: the best at this measure in the last 12 weeks, the window a new goal's start uses.
   const best =

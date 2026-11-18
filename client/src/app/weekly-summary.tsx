@@ -1,8 +1,9 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 
 import { ErrorState, ScreenSkeleton } from '@/components/ui';
 import { useWeeklySummary } from '@/features/weekly/useWeeklySummary';
 import { WeeklySummaryView } from '@/features/weekly/WeeklySummaryView';
+import { useRouteParams } from '@/hooks/useRouteParams';
 
 /**
  * "Your week" (roadmap G3.12, spec 2.11): what the weekly summary notification opens, also reached
@@ -10,7 +11,7 @@ import { WeeklySummaryView } from '@/features/weekly/WeeklySummaryView';
  * latest summary covered. It recomputes live, so it's never staler than the notification.
  */
 export default function WeeklySummaryScreen() {
-  const params = useLocalSearchParams<{ week?: string }>();
+  const params = useRouteParams<'week'>();
   const { summary, units, today, exercisesById, isLoading, error, retry } = useWeeklySummary(params.week);
 
   if (error) return <ErrorState fill title="Couldn't load your week" onRetry={retry} />;

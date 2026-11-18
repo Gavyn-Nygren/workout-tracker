@@ -12,3 +12,13 @@ export function numberParam(value: string | string[] | undefined, { min, max, fa
   const n = text === '' ? NaN : Number(text);
   return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback;
 }
+
+/** Every param as one string: the first of a repeated key. A missing key stays missing. */
+export function singleParams(params: Record<string, string | string[] | undefined>): Record<string, string> {
+  const single: Record<string, string> = {};
+  for (const [key, value] of Object.entries(params)) {
+    const one = Array.isArray(value) ? value[0] : value;
+    if (typeof one === 'string') single[key] = one;
+  }
+  return single;
+}

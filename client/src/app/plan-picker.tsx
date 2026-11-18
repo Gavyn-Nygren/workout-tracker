@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText, ErrorState, NotFoundState, Skeleton, ToastViewport } from '@/components/ui';
@@ -6,13 +6,14 @@ import { succeeded, useExercises, usePlan, useSavePlan } from '@/data/hooks';
 import type { Exercise } from '@/data/types';
 import { ExerciseList } from '@/features/exercises/ExerciseList';
 import { addExercise, swapExercise } from '@/features/plans/planEdits';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 
 /** Adds an exercise to a plan workout, or swaps one, then returns to the workout editor. */
 export default function PlanExercisePicker() {
   const { colors } = useAppTheme();
-  const { plan: planId, workout: workoutId, mode, pe } = useLocalSearchParams<{ plan: string; workout: string; mode: 'add' | 'swap'; pe?: string }>();
+  const { plan: planId = '', workout: workoutId = '', mode, pe } = useRouteParams<'plan' | 'workout' | 'mode' | 'pe'>();
   const planQuery = usePlan(planId);
   const exercises = useExercises();
   const savePlan = useSavePlan();
@@ -42,7 +43,9 @@ export default function PlanExercisePicker() {
   const choose = async (exercise: Exercise) => {
     // A second tap while the first saves would add the exercise twice.
     if (!plan || !workout || savePlan.isPending) return;
-    const next = mode === 'swap' && planned ? swapExercise(plan, workout.id, planned.id, exercise.id) : addExercise(plan, workout.id, exercise.id);
+    // The time estimate needs each exercise's type, custom ones included.
+    const byId = new Map((exercises.data ?? []).map((e) => [e.id, e]));
+    const next = mode === 'swap' && planned ? swapExercise(plan, workout.id, planned.id, exercise.id, byId) : addExercise(plan, workout.id, exercise.id, byId);
     if (!(await succeeded(savePlan.mutateAsync(next)))) return;
     router.back();
   };

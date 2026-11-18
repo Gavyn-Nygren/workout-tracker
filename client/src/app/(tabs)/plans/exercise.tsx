@@ -1,4 +1,4 @@
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { useMemo } from 'react';
 import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -6,6 +6,7 @@ import { AppText, Button, Card, ErrorState, Icon, ListRow, NotFoundState, Screen
 import { useExercises, usePlans, useSessions } from '@/data/hooks';
 import { withRememberedRests } from '@/data/preferences';
 import { formatClock, spokenDuration } from '@/hooks/useNow';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { formatShortDate } from '@/lib/format';
 import { EQUIPMENT_ICON, EQUIPMENT_LABEL, MUSCLE_LABEL } from '@/features/exercises/ExerciseList';
 import { lastDone } from '@/features/plans/lastDone';
@@ -20,7 +21,7 @@ import { readable, useTextScale } from '@/theme/layout';
 
 /** Exercise details: what it trains, its rest, where it's used, and when you last did it. */
 export default function ExerciseScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id = '' } = useRouteParams<'id'>();
   const { colors } = useAppTheme();
   const { large } = useTextScale();
   const exercisesQuery = useExercises();

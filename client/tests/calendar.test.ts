@@ -10,10 +10,13 @@ import { migrate } from '../src/data/db/schema';
 import { createSqliteRepository, type SqliteRepository } from '../src/data/db/sqliteRepository';
 import { defaultPreferences } from '../src/data/preferences';
 import { deriveStreak } from '../src/data/progress';
+import { beforeReopens } from '../src/data/reopen';
 import { SCHEDULE_AHEAD_DAYS } from '../src/data/repository';
+import { withEstimate } from '../src/data/content/templates/helpers';
 import { fixedFromPattern, originalDateFor, planShiftFor, scheduledWorkoutIds, scheduleOccurrences, shiftedDate, workoutsOn } from '../src/data/schedule';
 import type { Goal, ISODate, LoggedSet, Plan, PlanSchedule, PlanShift, PlanWorkout, ScheduledOccurrence, Weekday, WorkoutSession } from '../src/data/types';
 import { moveCycleDay, removeWorkout, toggleCycleWorkout, toggleWeekday } from '../src/features/plans/planEdits';
+import { dayStatus } from '../src/features/home/weekDots';
 import { nextWorkout } from '../src/features/plans/position';
 import { buildAgenda, latestMissed, type DayItem } from '../src/features/today/agenda';
 import { askingMessage, askingTitle, missedBannerState, pushedMessage, undoneMessage, type MissedBannerState } from '../src/features/today/missed';
@@ -631,6 +634,59 @@ describe('pushing a missed workout forward', () => {
       assert.deepEqual(await dated('weekly', day(0), day(30)), [[day(0), 'a']], 'still missed on Monday, nothing upcoming');
     });
   }
+
+  for (const [how, away, back] of [
+    ['pausing and resuming', (plan: Plan): Plan => ({ ...plan, status: 'paused' }), (plan: Plan): Plan => ({ ...plan, status: 'active' })],
+    ['removing a day and adding it back', (plan: Plan) => toggleWeekday(plan, 5, 'c'), (plan: Plan, first: Plan): Plan => ({ ...plan, schedule: first.schedule })],
+  ] as const) {
+    test(`a workout past the usual 4 weeks comes back after a push, an edit, Undo, then ${how}`, async () => {
+      // While a 2-day push stands, a save stores workouts 2 days past the usual 4 weeks: Friday's C
+      // on day 32. After Undo, taking the plan's workouts away removes that one too, and putting
+      // them back must reach it again, or the day arrives with no workout.
+      await plansSavedMonday([weekly()], day(2));
+      const first = (await repo.getPlan('weekly'))!;
+      await pushLatestMissed('push');
+      await repo.savePlan({ ...(await repo.getPlan('weekly'))!, name: 'Renamed' });
+      assert.deepEqual(await dated('weekly', day(32), day(32)), [[day(32), 'c']], 'stored while the push stands');
+      await repo.undoPlanShift('push');
+      await repo.savePlan(away((await repo.getPlan('weekly'))!));
+      await repo.savePlan(back((await repo.getPlan('weekly'))!, first));
+
+      for (const on of [day(28), day(30), day(32), day(34)]) {
+        setToday(on);
+        assert.deepEqual(await dated('weekly', on, on), [[on, { 28: 'a', 30: 'b', 32: 'c', 34: 'd' }[daysBetween(day(0), on)]]], `${on} has its workout`);
+      }
+    });
+  }
+
+  test('"Update your plan?" also updates the workout\'s time estimate', async () => {
+    await plansSavedMonday([weekly({ workouts: ['a', 'b', 'c', 'd'].map((id) => ({ ...planWorkout(id), estimatedMinutes: 45 })) })], day(0));
+    const longer = [...planWorkout('a').blocks, ...planWorkout('more').blocks, ...planWorkout('again').blocks];
+    await repo.updatePlanWorkout('weekly', 'a', longer);
+    const plan = (await repo.getPlan('weekly'))!;
+    const a = plan.workouts.find((w) => w.id === 'a')!;
+    assert.equal(a.estimatedMinutes, withEstimate({ ...planWorkout('a'), blocks: longer }).estimatedMinutes);
+    assert.notEqual(a.estimatedMinutes, 45, 'no longer the stored guess');
+    assert.equal(plan.workouts.find((w) => w.id === 'b')!.estimatedMinutes, 45, 'other workouts keep theirs');
+    await repo.updatePlanWorkout('weekly', 'a', []);
+    assert.equal((await repo.getPlan('weekly'))!.workouts.find((w) => w.id === 'a')!.estimatedMinutes, undefined, 'no sets, no estimate');
+  });
+
+  test("two pushes made in the same millisecond still have an order: the later one's time is later", async () => {
+    // Pushes are ordered by when they were made. The clock is frozen here, so both read the same time.
+    mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-21T15:00:00.000Z') });
+    try {
+      await plansSavedMonday([makePlan('xyz', weeklyDays([[1, ['x']], [3, ['y']], [5, ['z']]]))], day(1));
+      await pushLatestMissed('push1');
+      setToday(day(2));
+      await pushLatestMissed('push2');
+      const made = new Map((await repo.listPlanShifts()).map((s) => [s.id, s.createdAt]));
+      assert.equal(made.get('push1'), '2026-10-21T15:00:00.000Z');
+      assert.equal(made.get('push2'), '2026-10-21T15:00:00.001Z');
+    } finally {
+      mock.timers.reset();
+    }
+  });
 
   test('undoing a push that no longer exists does nothing', async () => {
     await plansSavedMonday([weekly()], day(2));
@@ -1541,6 +1597,50 @@ describe('completion-date attribution', () => {
     assert.ok((await itemsOn(day(2))).some((i) => i.extra === 'late'));
     assert.ok(!(await itemsOn(day(4))).some((i) => i.extra), 'nothing on the reopen day');
     assert.equal((await repo.listSessions({ from: day(4), to: day(4) })).length, 0);
+  });
+
+  test('a reopened late workout or repeat keeps its card on the day it was done, in progress', async () => {
+    await repo.saveSession(finished('late', day(2), await occurrenceOf('weekly', day(0))));
+    await repo.saveSession({ ...finished('again', day(2)), repeatedFromSessionId: 'late' });
+    const cards = async () => (await itemsOn(day(2))).filter((i) => i.extra).map((i) => [i.session?.id, i.extra, i.status]);
+    assert.deepEqual(await cards(), [['again', 'repeat', 'completed'], ['late', 'late', 'completed']]);
+
+    const done = (await repo.getSession('again'))!;
+    await repo.saveSession(sessionForReopen(done));
+    assert.deepEqual(await cards(), [['again', 'repeat', 'in_progress'], ['late', 'late', 'completed']], 'the repeat offers Resume');
+    await repo.saveSession(done); // discarded: back as it was
+
+    await repo.saveSession(sessionForReopen((await repo.getSession('late'))!));
+    assert.deepEqual(await cards(), [['again', 'repeat', 'completed'], ['late', 'late', 'in_progress']]);
+    assert.equal((await itemsOn(day(0)))[0].status, 'in_progress', 'and on the day it was scheduled');
+  });
+
+  test("Home's week dots count a reopened workout as it was before the reopen", async () => {
+    // Wednesday's own workout, and a repeat on Thursday, a day with nothing planned.
+    await repo.saveSession(finished('wed', day(2), await occurrenceOf('weekly', day(2))));
+    setToday(day(3));
+    await repo.saveSession({ ...finished('again', day(3)), repeatedFromSessionId: 'wed' });
+    const dots = async (counted: boolean) => {
+      const sessions = await repo.listSessions();
+      const built = buildAgenda({
+        occurrences: await repo.listOccurrences({ from: day(0), to: day(6) }),
+        sessions: counted ? beforeReopens(sessions) : sessions,
+        plans: await repo.listPlans(),
+        planVersions: await repo.listPlanVersions(),
+        today,
+      });
+      return [day(2), day(3)].map((d) => dayStatus(built.get(d) ?? []));
+    };
+    assert.deepEqual(await dots(true), ['done', 'done']);
+
+    for (const id of ['wed', 'again']) {
+      const done = (await repo.getSession(id))!;
+      await repo.saveSession(sessionForReopen(done));
+      assert.deepEqual(await dots(true), ['done', 'done'], `${id} reopened: Home still shows it done, as the ring counts it`);
+      // Today's own calendar shows the open workout instead, so its card has Resume.
+      assert.deepEqual(await dots(false), id === 'wed' ? ['planned', 'done'] : ['done', 'planned']);
+      await repo.saveSession(done);
+    }
   });
 
   test('a late finish across the weekend counts in the week it was done', async () => {

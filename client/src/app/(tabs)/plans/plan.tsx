@@ -1,4 +1,4 @@
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { useState } from 'react';
 import { ActionSheetIOS, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -7,6 +7,7 @@ import { useToday } from '@/data/DataProvider';
 import { succeeded, useDeletePlan, useOccurrences, usePlan, usePlanShifts, usePreferences, useSavePlan, useTemplates } from '@/data/hooks';
 import { defaultPreferences } from '@/data/preferences';
 import type { Plan, PlanShift, ScheduledOccurrence } from '@/data/types';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { formatShortDate } from '@/lib/format';
 import { describeSchedule, workoutDays, workoutStats } from '@/features/plans/describe';
 import { notePlanScheduled } from '@/features/notifications/planOfferStore';
@@ -23,7 +24,7 @@ const NO_OCCURRENCES: ScheduledOccurrence[] = [];
 
 /** One plan: status, schedule week grid, and its workouts. */
 export default function PlanDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id = '' } = useRouteParams<'id'>();
   const { colors, scheme } = useAppTheme();
   const { large } = useTextScale();
   const toast = useToast();

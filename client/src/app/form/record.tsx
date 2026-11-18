@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,6 +8,7 @@ import { localDateOf } from '@/data/dates';
 import { useExercises, useFormReports } from '@/data/hooks';
 import { useHaptics } from '@/hooks/useHaptics';
 import { formatClock, spokenDuration } from '@/hooks/useNow';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { formatShortDate } from '@/lib/format';
 import { numberParam } from '@/lib/params';
 import { FORM_ANALYSIS_PREVIEW } from '@/features/form/preview';
@@ -42,7 +43,7 @@ function Recorder() {
   const { large } = useTextScale();
   const haptics = useHaptics();
   const toast = useToast();
-  const params = useLocalSearchParams<{ exercise: string; entry?: string; set?: string; countdown?: string }>();
+  const params = useRouteParams<'exercise' | 'entry' | 'set' | 'countdown'>();
   const { data: exercises } = useExercises();
   const { data: reports } = useFormReports();
   const { workout, dispatch } = useActiveWorkout();

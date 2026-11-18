@@ -210,7 +210,7 @@ The repository is still a scaffold: an Expo starter client and an empty Flask en
   | Push Pull Legs | Bodybuilding | Advanced | 6 | Ongoing | Full gym |
 
   - Weighted lifts use the rep-range rule (add weight when every set reaches the top; compound lifts deload 10% after 3 misses in a row, isolation lifts repeat). Big Three Block's three main lifts add 2.5% a week. Bodyweight moves and holds have no rule; their notes say when to move to a harder version.
-  - Rests are left on Auto; supersets and circuits rest after each round. At most 2 warm-up sets per lift, with no typed load. Time estimates are worked out from the sets and the default rests.
+  - Rests are left on Auto; supersets and circuits rest after each round. At most 2 warm-up sets per lift, with no typed load. Time estimates are worked out from the sets and the default rests. A workout the user builds or edits is estimated the same way after each change to its exercises or sets, and a workout with no sets shows no estimate.
   - Conditioning is rep-based circuits only: no timed formats, distance, or calories in V1.
 
 **Plans tab layout**
@@ -356,12 +356,12 @@ Every set has exactly one **kind** and any number of **modifiers**.
 - **Active workout screen layout:**
   - **Opening and minimizing:** it opens as a **full-height sheet**. Swiping it down minimizes it to a **mini bar above the tab bar** showing the name, elapsed time, sets done, and rest remaining; tapping the bar brings the workout back.
   - **Header:** a dark header with minimize, the workout name, elapsed time, sets done out of the total, a thin progress bar, and Finish.
-  - **Sets table:** each exercise is a card with a dense set table: SET / PREVIOUS / weight / REPS / check. Tapping a PREVIOUS value copies it into the set.
+  - **Sets table:** each exercise is a card with a dense set table: SET / PREVIOUS / weight / REPS / check. Tapping a PREVIOUS value copies it into the set. On a bodyweight exercise the copy keeps last time's kind, so assistance stays assistance and added weight stays added weight; a timed hold and a reps set don't copy into each other.
   - **Completed sets:** the row turns **soft green** and the check fills green.
   - **Set detail sheet:** tapping the set number opens a sheet for set type, modifiers, **RPE/RIR**, tempo, partial reps, notes, and deleting the set. Logged extras show as small tags under the row.
   - **Supersets and circuits:** they share one card, with a header explaining the rest and labels such as A1 and A2.
   - **Exercise menu:** the ⋯ menu offers swap, note, skip, reorder, and remove. Exercises with form analysis also get a camera button.
-  - **Finishing:** finishing with unlogged sets asks before saving the workout as partial. A set can't be completed without weight and reps.
+  - **Finishing:** finishing with unlogged sets, or with an exercise skipped, asks before saving the workout as partial. A set can't be completed without weight and reps, and Finish stops at a checked set that has since lost them.
 - **New PRs:** a set that beats the exercise's previous best weight or e1RM shows the gold PR badge with a success haptic as soon as it's completed.
   - "Previous best" means everything before the set: earlier workouts and the sets already done in this one. Ramping up 120, then 125, badges both; 115 after 120 badges neither.
   - An exercise's first-ever workout shows no badges, because it sets the baselines (2.7).

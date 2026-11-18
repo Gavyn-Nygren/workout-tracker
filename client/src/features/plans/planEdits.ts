@@ -1,3 +1,4 @@
+import { withEstimate, type ExerciseLookup } from '@/data/content/templates/helpers';
 import { addDays, startOfWeek, todayISO } from '@/data/dates';
 import { cycleSteps, fixedFromPattern, scheduledWorkoutIds, weeklyFromPattern, weekPattern } from '@/data/schedule';
 import type {
@@ -20,15 +21,31 @@ import { newId } from '@/lib/id';
 // Pure edits to a plan. Screens apply one and save the result (the repository rebuilds the
 // upcoming calendar; logged history is never touched).
 
-export function updateWorkout(plan: Plan, workoutId: string, fn: (w: PlanWorkout) => PlanWorkout): Plan {
-  return { ...plan, workouts: plan.workouts.map((w) => (w.id === workoutId ? fn(w) : w)) };
+// Every edit takes the exercises by id last, for the time estimate (see withEstimate).
+export { withEstimate, type ExerciseLookup };
+
+/** Applies an edit to one workout. An edit that changes its blocks also updates its time estimate. */
+export function updateWorkout(plan: Plan, workoutId: string, fn: (w: PlanWorkout) => PlanWorkout, exercises?: ExerciseLookup): Plan {
+  return {
+    ...plan,
+    workouts: plan.workouts.map((w) => {
+      if (w.id !== workoutId) return w;
+      const next = fn(w);
+      return next.blocks === w.blocks ? next : withEstimate(next, exercises);
+    }),
+  };
 }
 
-export function updatePlanned(plan: Plan, workoutId: string, plannedId: string, fn: (p: PlannedExercise) => PlannedExercise): Plan {
-  return updateWorkout(plan, workoutId, (w) => ({
-    ...w,
-    blocks: w.blocks.map((b) => ({ ...b, exercises: b.exercises.map((e) => (e.id === plannedId ? fn(e) : e)) })),
-  }));
+export function updatePlanned(plan: Plan, workoutId: string, plannedId: string, fn: (p: PlannedExercise) => PlannedExercise, exercises?: ExerciseLookup): Plan {
+  return updateWorkout(
+    plan,
+    workoutId,
+    (w) => ({
+      ...w,
+      blocks: w.blocks.map((b) => ({ ...b, exercises: b.exercises.map((e) => (e.id === plannedId ? fn(e) : e)) })),
+    }),
+    exercises,
+  );
 }
 
 /**
@@ -44,38 +61,48 @@ export function withWarmupSet(planned: PlannedExercise): PlannedExercise {
   return { ...planned, sets: [{ kind: 'warmup', modifiers: [], targetReps: 5 }, ...planned.sets] };
 }
 
-export function addExercise(plan: Plan, workoutId: string, exerciseId: string): Plan {
+export function addExercise(plan: Plan, workoutId: string, exerciseId: string, exercises?: ExerciseLookup): Plan {
   const block: PlannedBlock = {
     id: newId('pb'),
     type: 'single',
     exercises: [{ id: newId('pe'), exerciseId, sets: defaultSets() }],
   };
-  return updateWorkout(plan, workoutId, (w) => ({ ...w, blocks: [...w.blocks, block] }));
+  return updateWorkout(plan, workoutId, (w) => ({ ...w, blocks: [...w.blocks, block] }), exercises);
 }
 
-export function swapExercise(plan: Plan, workoutId: string, plannedId: string, exerciseId: string): Plan {
-  return updatePlanned(plan, workoutId, plannedId, (p) => ({ ...p, exerciseId }));
+export function swapExercise(plan: Plan, workoutId: string, plannedId: string, exerciseId: string, exercises?: ExerciseLookup): Plan {
+  return updatePlanned(plan, workoutId, plannedId, (p) => ({ ...p, exerciseId }), exercises);
 }
 
-export function removeExercise(plan: Plan, workoutId: string, plannedId: string): Plan {
-  return updateWorkout(plan, workoutId, (w) => ({
-    ...w,
-    blocks: w.blocks
-      .map((b) => {
-        const exercises = b.exercises.filter((e) => e.id !== plannedId);
-        return { ...b, exercises, type: exercises.length > 1 ? b.type : 'single' };
-      })
-      .filter((b) => b.exercises.length > 0),
-  }));
+export function removeExercise(plan: Plan, workoutId: string, plannedId: string, exercises?: ExerciseLookup): Plan {
+  return updateWorkout(
+    plan,
+    workoutId,
+    (w) => ({
+      ...w,
+      blocks: w.blocks
+        .map((b) => {
+          const kept = b.exercises.filter((e) => e.id !== plannedId);
+          return { ...b, exercises: kept, type: kept.length > 1 ? b.type : 'single' };
+        })
+        .filter((b) => b.exercises.length > 0),
+    }),
+    exercises,
+  );
 }
 
-export function moveBlock(plan: Plan, workoutId: string, from: number, to: number): Plan {
-  return updateWorkout(plan, workoutId, (w) => {
-    const blocks = [...w.blocks];
-    const [moved] = blocks.splice(from, 1);
-    if (moved) blocks.splice(Math.max(0, Math.min(blocks.length, to)), 0, moved);
-    return { ...w, blocks };
-  });
+export function moveBlock(plan: Plan, workoutId: string, from: number, to: number, exercises?: ExerciseLookup): Plan {
+  return updateWorkout(
+    plan,
+    workoutId,
+    (w) => {
+      const blocks = [...w.blocks];
+      const [moved] = blocks.splice(from, 1);
+      if (moved) blocks.splice(Math.max(0, Math.min(blocks.length, to)), 0, moved);
+      return { ...w, blocks };
+    },
+    exercises,
+  );
 }
 
 /** The set with its rest left blank, so it rests like the exercise does (see `defaultSets`). */
@@ -85,43 +112,58 @@ function withoutRest({ restSec: _, ...set }: SetPrescription): SetPrescription {
 
 /**
  * Joins a block with the next one into a superset, keeping the first block's position. The sets'
- * own rests are left blank: in a superset you rest after each round instead.
+ * own rests are left blank: in a superset you rest after each round instead. Two single exercises
+ * start at 1:30 a round.
  */
-export function supersetWithNext(plan: Plan, workoutId: string, blockIndex: number): Plan {
-  return updateWorkout(plan, workoutId, (w) => {
-    const current = w.blocks[blockIndex];
-    const next = w.blocks[blockIndex + 1];
-    if (!current || !next) return w;
-    const merged: PlannedBlock = {
-      id: current.id,
-      type: current.type === 'circuit' || current.exercises.length + next.exercises.length > 2 ? 'circuit' : 'superset',
-      roundRestSec: current.roundRestSec ?? 90,
-      transitionRestSec: current.transitionRestSec,
-      exercises: [...current.exercises, ...next.exercises].map((e) => ({ ...e, sets: e.sets.map(withoutRest) })),
-    };
-    return { ...w, blocks: [...w.blocks.slice(0, blockIndex), merged, ...w.blocks.slice(blockIndex + 2)] };
-  });
+export function supersetWithNext(plan: Plan, workoutId: string, blockIndex: number, exercises?: ExerciseLookup): Plan {
+  return updateWorkout(
+    plan,
+    workoutId,
+    (w) => {
+      const current = w.blocks[blockIndex];
+      const next = w.blocks[blockIndex + 1];
+      if (!current || !next) return w;
+      // The round and transition rests are a group's own, so a superset or circuit that takes in a
+      // single exercise keeps them (the first group's when both are groups).
+      const [group, other]: (PlannedBlock | undefined)[] = [current, next].filter((b) => b.type !== 'single');
+      const merged: PlannedBlock = {
+        id: current.id,
+        type: current.type === 'circuit' || current.exercises.length + next.exercises.length > 2 ? 'circuit' : 'superset',
+        roundRestSec: group?.roundRestSec ?? other?.roundRestSec ?? 90,
+        transitionRestSec: group?.transitionRestSec ?? other?.transitionRestSec,
+        exercises: [...current.exercises, ...next.exercises].map((e) => ({ ...e, sets: e.sets.map(withoutRest) })),
+      };
+      return { ...w, blocks: [...w.blocks.slice(0, blockIndex), merged, ...w.blocks.slice(blockIndex + 2)] };
+    },
+    exercises,
+  );
 }
 
 /**
  * Splits a superset or circuit back into single exercises. No rest is filled in: a set keeps a rest
  * typed for it, and a blank one rests like the exercise does (see `defaultSets`).
  */
-export function ungroup(plan: Plan, workoutId: string, blockIndex: number): Plan {
-  return updateWorkout(plan, workoutId, (w) => {
-    const block = w.blocks[blockIndex];
-    if (!block || block.type === 'single') return w;
-    const singles: PlannedBlock[] = block.exercises.map((e) => ({
-      id: newId('pb'),
-      type: 'single',
-      exercises: [{ ...e, sets: e.sets.map((s) => (s.restSec ? s : withoutRest(s))) }],
-    }));
-    return { ...w, blocks: [...w.blocks.slice(0, blockIndex), ...singles, ...w.blocks.slice(blockIndex + 1)] };
-  });
+export function ungroup(plan: Plan, workoutId: string, blockIndex: number, exercises?: ExerciseLookup): Plan {
+  return updateWorkout(
+    plan,
+    workoutId,
+    (w) => {
+      const block = w.blocks[blockIndex];
+      if (!block || block.type === 'single') return w;
+      const singles: PlannedBlock[] = block.exercises.map((e) => ({
+        id: newId('pb'),
+        type: 'single',
+        exercises: [{ ...e, sets: e.sets.map((s) => (s.restSec ? s : withoutRest(s))) }],
+      }));
+      return { ...w, blocks: [...w.blocks.slice(0, blockIndex), ...singles, ...w.blocks.slice(blockIndex + 1)] };
+    },
+    exercises,
+  );
 }
 
+/** A new, empty workout. It has no time estimate until it has sets (see `withEstimate`). */
 export function addWorkout(plan: Plan, name: string): { plan: Plan; workoutId: string } {
-  const workout: PlanWorkout = { id: newId('pw'), name, blocks: [], estimatedMinutes: 45 };
+  const workout: PlanWorkout = { id: newId('pw'), name, blocks: [] };
   return { plan: { ...plan, workouts: [...plan.workouts, workout] }, workoutId: workout.id };
 }
 
@@ -284,12 +326,12 @@ export function newPlan(input: {
   if (input.type === 'rotating') {
     // One new workout per workout day, named in cycle order; more can go on a day in the editor.
     const days = input.cycle.filter((step) => step === 'workout').length;
-    workouts = Array.from({ length: days }, (_, i) => ({ id: newId('pw'), name: `Workout ${names[i] ?? i + 1}`, blocks: [], estimatedMinutes: 45 }));
+    workouts = Array.from({ length: days }, (_, i) => ({ id: newId('pw'), name: `Workout ${names[i] ?? i + 1}`, blocks: [] }));
     let n = 0;
     schedule = { type: 'rotating', steps: input.cycle.map((step) => ({ workoutIds: step === 'rest' ? [] : [workouts[n++].id] })) };
   } else {
     const days = sortWeekdays([...new Set(input.weekdays)], input.weekStartsOn);
-    workouts = days.map((d) => ({ id: newId('pw'), name: WEEKDAY_LONG[d], blocks: [], estimatedMinutes: 45 }));
+    workouts = days.map((d) => ({ id: newId('pw'), name: WEEKDAY_LONG[d], blocks: [] }));
     const pattern = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [] } as Record<Weekday, string[]>;
     days.forEach((d, i) => (pattern[d] = [workouts[i].id]));
     schedule = input.type === 'weekly' ? weeklyFromPattern(pattern) : fixedFromPattern(input.weeks, pattern);

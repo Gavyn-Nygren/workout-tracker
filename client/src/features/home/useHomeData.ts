@@ -3,10 +3,11 @@ import { useMemo } from 'react';
 import { useBadges, useBodyweight, useFormReports, useGoals, usePersonalRecords, usePreferences, useSessions, useStreak } from '@/data/hooks';
 import { defaultPreferences } from '@/data/preferences';
 import { beforeReopens } from '@/data/reopen';
-import type { BodyweightEntry, FormReport, Goal, WorkoutSession } from '@/data/types';
+import type { BodyweightEntry, FormReport, Goal, UnitSystem, WorkoutSession } from '@/data/types';
 import { weekDates } from '@/lib/format';
 import { useAgenda } from '../today/useAgenda';
 import { homeGoals, type GoalInput } from './goals';
+import { withGoalTitles } from './goalTitle';
 import { buildWins } from './wins';
 
 // Stand-ins while a read loads, the same every time so the shared goal split below can match them.
@@ -18,20 +19,21 @@ const NO_REPORTS: FormReport[] = [];
 /**
  * Every goal's status, worked out once for all the screens showing Home's data at the same time
  * (Home stays mounted under the goal sheets): the last result is kept while every read it came
- * from is the same.
+ * from is the same. Each goal's title is the one for the units in use now (goalTitle.ts), so a
+ * switch between lb and kg never leaves the old number in it.
  */
 let lastGoals: { key: unknown[]; value: ReturnType<typeof homeGoals> } | undefined;
-function sharedHomeGoals(goals: Goal[], input: GoalInput): ReturnType<typeof homeGoals> {
-  const key = [goals, input.sessions, input.exercisesById, input.bodyweight, input.formReports, input.streak, input.today, input.weekStartsOn];
+function sharedHomeGoals(goals: Goal[], input: GoalInput, units: UnitSystem): ReturnType<typeof homeGoals> {
+  const key = [goals, input.sessions, input.exercisesById, input.bodyweight, input.formReports, input.streak, input.today, input.weekStartsOn, units];
   if (lastGoals && lastGoals.key.every((part, i) => part === key[i])) return lastGoals.value;
-  const value = homeGoals(goals, input);
+  const value = homeGoals(withGoalTitles(goals, input.exercisesById, units), input);
   lastGoals = { key, value };
   return value;
 }
 
 /** Everything Home shows, computed once and shared with the goal sheets. */
 export function useHomeData() {
-  const { today, agenda, exercisesById, units, isLoading: agendaLoading, error: agendaError, retry: agendaRetry } = useAgenda();
+  const { today, countedAgenda, exercisesById, units, isLoading: agendaLoading, error: agendaError, retry: agendaRetry } = useAgenda();
   const streak = useStreak();
   const goals = useGoals();
   const badges = useBadges();
@@ -48,9 +50,13 @@ export function useHomeData() {
     queries.forEach((q) => q.error && q.refetch());
   };
 
-  // The same week the streak counts (both follow the week-start setting).
+  // The same week the streak counts (both follow the week-start setting), and a reopened workout
+  // as the streak counts it: as it was before the reopen.
   const weekStartsOn = usePreferences().data?.weekStartsOn ?? defaultPreferences.weekStartsOn;
-  const week = useMemo(() => weekDates(today, weekStartsOn).map((date) => ({ date, items: agenda.get(date) ?? [] })), [agenda, today, weekStartsOn]);
+  const week = useMemo(
+    () => weekDates(today, weekStartsOn).map((date) => ({ date, items: countedAgenda.get(date) ?? [] })),
+    [countedAgenda, today, weekStartsOn],
+  );
 
   /**
    * What goal progress is measured from; also what "Goal reached" celebrations check (goalsReachedBy*).
@@ -70,7 +76,7 @@ export function useHomeData() {
   );
 
   // A reached goal stays on Home for 7 days, then moves to Completed goals.
-  const goalLists = useMemo(() => sharedHomeGoals(goals.data ?? NO_GOALS, goalInput), [goals.data, goalInput]);
+  const goalLists = useMemo(() => sharedHomeGoals(goals.data ?? NO_GOALS, goalInput, units), [goals.data, goalInput, units]);
 
   const wins = useMemo(
     () =>

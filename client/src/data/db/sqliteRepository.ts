@@ -1,6 +1,7 @@
 import { badgeState, type BadgeInput } from '../badges';
 import { countsAsWorkout } from '../calculations';
 import { builtinExercises, starterTemplates } from '../content';
+import { withEstimate } from '../content/templates/helpers';
 import { addDays, daysBetween, isISODate, startOfWeek, todayISO } from '../dates';
 import { cleanProgress, withPreferenceDefaults } from '../preferences';
 import { deriveStreak } from '../progress';
@@ -497,6 +498,10 @@ export function createSqliteRepository(db: SqlDb, options: Options = {}): Sqlite
     const future = unstartedFuture(plan.id);
     let horizon = addDays(day, SCHEDULE_AHEAD_DAYS + reach);
     for (const { scheduled_date } of future) if (scheduled_date > horizon) horizon = scheduled_date;
+    // Removed rows count too: a pause (or dropping a day) while a push stood removed workouts past
+    // the usual 4 weeks, and only a rebuild that reaches them brings them back.
+    const farthest = db.getFirstSync<{ d: string | null }>('SELECT MAX(scheduled_date) AS d FROM occurrences WHERE plan_id = ? AND session_id IS NULL', [plan.id])?.d;
+    if (farthest && farthest > horizon) horizon = farthest;
     const upcoming = scheduleOccurrences(plan, day, horizon, shifts);
     const wanted = new Set(upcoming.map((o) => o.id));
     // A missed workout the user pushed forward is still that missed workout: like a missed one on
@@ -658,7 +663,14 @@ export function createSqliteRepository(db: SqlDb, options: Options = {}): Sqlite
       writeAfterFreeze(() => {
         const plan = readOneSync<Plan>(db, 'plans', planId);
         if (!plan) throw new Error(`Plan ${planId} not found`);
-        commitPlan({ ...plan, version: plan.version + 1, updatedAt: nowISO(), workouts: plan.workouts.map((w) => (w.id === workoutId ? { ...w, blocks } : w)) });
+        // The time estimate follows the sets (spec 2.5), custom exercises included.
+        const exercisesById = new Map([...builtinExercises, ...readAllSync<Exercise>(db, 'custom_exercises')].map((e) => [e.id, e]));
+        commitPlan({
+          ...plan,
+          version: plan.version + 1,
+          updatedAt: nowISO(),
+          workouts: plan.workouts.map((w) => (w.id === workoutId ? withEstimate({ ...w, blocks }, exercisesById) : w)),
+        });
       }),
 
     savePlan: (plan) =>
@@ -684,7 +696,12 @@ export function createSqliteRepository(db: SqlDb, options: Options = {}): Sqlite
         const occurrence = readOneSync<ScheduledOccurrence>(db, 'occurrences', occurrenceId);
         const plan = occurrence ? readOneSync<Plan>(db, 'plans', occurrence.planId) : undefined;
         if (!occurrence || !plan) throw new Error('That workout is no longer scheduled');
-        const planned = planShiftFor({ id: shiftId, plan, occurrence, today: today(), weekStartsOn: preferencesSync().weekStartsOn, now: nowISO() });
+        // Pushes are ordered by when they were made, so a new one is always later than the plan's
+        // last, even within the same millisecond.
+        const last = shiftsFor(plan.id).reduce((max, s) => (s.createdAt > max ? s.createdAt : max), '');
+        const stamp = nowISO();
+        const now = stamp > last ? stamp : new Date(Date.parse(last) + 1).toISOString();
+        const planned = planShiftFor({ id: shiftId, plan, occurrence, today: today(), weekStartsOn: preferencesSync().weekStartsOn, now });
         if (!planned) throw new Error('Only a missed workout can be pushed forward');
         // Workouts in range that were already started stay where they are, now and later.
         const keptIds = readAllSync<ScheduledOccurrence>(db, 'occurrences', 'plan_id = ? AND session_id IS NOT NULL', [plan.id])
@@ -714,7 +731,7 @@ export function createSqliteRepository(db: SqlDb, options: Options = {}): Sqlite
 
     saveExercise: (exercise) =>
       write(() => {
-        if (exercise.source !== 'custom') throw new Error('Built-in exercises ship with the app and can’t be edited');
+        if (exercise.source !== 'custom' || builtinById.has(exercise.id)) throw new Error('Built-in exercises ship with the app and can’t be edited');
         putRow(db, 'custom_exercises', exercise.id, exercise);
       }),
 

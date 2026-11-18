@@ -1,4 +1,4 @@
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { useRef, useState } from 'react';
 import { ActionSheetIOS, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -9,6 +9,7 @@ import { succeeded, useExercises, usePreferences, useSavePlan, useTemplates } fr
 import { defaultPreferences } from '@/data/preferences';
 import { scheduledWorkoutIds } from '@/data/schedule';
 import type { BlockType } from '@/data/types';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { formatShortDate, plural } from '@/lib/format';
 import { CATEGORY_LABEL, describeSchedule, exerciseName, PLAN_TYPE_LABEL, prescriptionSummary, spokenPrescription, templateMeta, workoutDays } from '@/features/plans/describe';
 import { notePlanScheduled } from '@/features/notifications/planOfferStore';
@@ -28,7 +29,7 @@ const GROUP_SPOKEN: Record<BlockType, string> = { single: '', warmup: '', supers
  * line, the workouts and the gear follow it, and the plan starts that version.
  */
 export default function TemplateScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id } = useRouteParams<'id'>();
   const { colors, scheme } = useAppTheme();
   const { large } = useTextScale();
   const toast = useToast();

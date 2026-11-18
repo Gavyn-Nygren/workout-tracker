@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActionSheetIOS, Alert, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,12 +9,14 @@ import { succeeded, useDeleteSession, useExercises, useGoals, useOccurrences, us
 import { useActiveWorkout } from '@/features/workout/ActiveWorkoutProvider';
 import { defaultPreferences } from '@/data/preferences';
 import { beforeReopens } from '@/data/reopen';
-import { planPromptFor, type PlanPrompt } from '@/features/summary/planDiff';
+import { withGoalTitles } from '@/features/home/goalTitle';
+import { planNameFor, planPromptFor, type PlanPrompt } from '@/features/summary/planDiff';
 import { goalReachedMessage, goalsReachedByWorkout } from '@/features/summary/goalsReached';
 import { ComparisonCard, ExercisesCard, GoalsReachedCard, RecordsCard, SavePlanCard } from '@/features/summary/SummaryCards';
 import { SummaryHero } from '@/features/summary/SummaryHero';
 import { buildSummary } from '@/features/summary/summarize';
 import { useHaptics } from '@/hooks/useHaptics';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { plural } from '@/lib/format';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
@@ -34,7 +36,7 @@ export default function SummaryScreen() {
   const active = useActiveWorkout();
   const deleteSession = useDeleteSession();
   const haptics = useHaptics();
-  const params = useLocalSearchParams<{ session: string; fresh?: string; reopened?: string; newRecords?: string; newGoals?: string }>();
+  const params = useRouteParams<'session' | 'fresh' | 'reopened' | 'newRecords' | 'newGoals'>();
   const sessionId = params.session;
   const reopened = params.reopened === '1';
   const fresh = params.fresh === '1' && !reopened;
@@ -52,11 +54,12 @@ export default function SummaryScreen() {
   // A reopened workout shows and counts as it was before the reopen, until it's finished again.
   const allSessions = sessions.data && beforeReopens(sessions.data);
   const session = allSessions?.find((s) => s.id === sessionId);
-  const plan = plans.data?.find((p) => p.id === session?.planId);
   // The plan version a scheduled workout was built from is its occurrence's.
   const scheduledDay = session?.scheduledDate ?? today;
   const occurrences = useOccurrences({ from: scheduledDay, to: scheduledDay });
   const planVersions = usePlanVersions();
+  // A deleted plan's workout keeps the plan's name, from its saved versions.
+  const planName = session && planNameFor(session, plans.data ?? [], planVersions.data ?? []);
 
   const summary = useMemo(
     () => (session && allSessions ? buildSummary(session, allSessions, exercisesById) : undefined),
@@ -74,13 +77,15 @@ export default function SummaryScreen() {
   const newRecordCount = reopened ? Number(params.newRecords ?? 0) || 0 : (fresh ? (summary?.records.length ?? 0) : 0);
   const newRecords = newRecordCount > 0;
   // Goals this workout reached; after a reopen, only those its edits reached.
-  const reachedGoals = useMemo(() => {
+  const reachedByWorkout = useMemo(() => {
     if (!session || !allSessions || !goals.data) return [];
     const reached = goalsReachedByWorkout(goals.data, session.id, allSessions, exercisesById, today);
     if (!reopened) return reached;
     const added = new Set((params.newGoals ?? '').split(',').filter(Boolean));
     return reached.filter((g) => added.has(g.id));
   }, [session, allSessions, goals.data, exercisesById, today, reopened, params.newGoals]);
+  // Their titles in the units in use now (goalTitle.ts).
+  const reachedGoals = useMemo(() => withGoalTitles(reachedByWorkout, exercisesById, preferences.units), [reachedByWorkout, exercisesById, preferences.units]);
   const newGoals = justFinished && reachedGoals.length > 0;
   const celebrate = (newRecords || newGoals) && preferences.celebrations;
   useEffect(() => {
@@ -112,7 +117,7 @@ export default function SummaryScreen() {
       <ScrollView contentContainerStyle={[styles.padded, readable, { paddingBottom: insets.bottom + spacing.huge }]}>
         <SummaryHero
           session={session}
-          planName={plan?.name}
+          planName={planName}
           summary={summary}
           units={preferences.units}
           onMenu={() =>

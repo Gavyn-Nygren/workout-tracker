@@ -1,8 +1,9 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ScrollView, StyleSheet, View, type TextInputInstance, type ViewInstance } from 'react-native';
 
 import { AppText, Button, Icon } from '@/components/ui';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { firstParam } from '@/lib/params';
@@ -13,7 +14,7 @@ import { readable } from '@/theme/layout';
 /** Password reset by email link (spec 2.3). Sending is mocked until Supabase Auth (G5.1). */
 export default function ResetPasswordScreen() {
   const { colors } = useAppTheme();
-  const params = useLocalSearchParams<{ email?: string | string[] }>();
+  const params = useRouteParams<'email'>();
   // A link can repeat the key (an array) or leave it out.
   const [email, setEmail] = useState(() => firstParam(params.email));
   const [sent, setSent] = useState(false);

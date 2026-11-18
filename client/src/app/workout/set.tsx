@@ -1,9 +1,9 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText, Button, Chip, NotFoundState, NumberField, SectionHeader, Stepper, TextField, setTagLabel } from '@/components/ui';
-import { effectiveLoadKg } from '@/data/calculations';
+import { effectiveLoadKg, isPartialRepSet } from '@/data/calculations';
 import { usePreferences } from '@/data/hooks';
 import { defaultPreferences } from '@/data/preferences';
 import type { LoggedSet, SessionExercise, SetKind, SetModifier } from '@/data/types';
@@ -11,6 +11,7 @@ import { useActiveWorkout } from '@/features/workout/ActiveWorkoutProvider';
 import { setName, setNumber } from '@/features/workout/workoutReducer';
 import { TempoField } from '@/features/plans/TempoField';
 import { kgToLb, lbToKg } from '@/data/units';
+import { useRouteParams } from '@/hooks/useRouteParams';
 import { formatLoad, plural, unitLabel } from '@/lib/format';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
@@ -24,7 +25,7 @@ const RIR_STEPS = [5, 4, 3, 2, 1, 0];
 /** Set details: kind, modifiers, effort, tempo, partial reps, notes (user's pick: RPE lives here). */
 export default function SetDetailSheet() {
   const { colors } = useAppTheme();
-  const { entry: entryId, set: setId } = useLocalSearchParams<{ entry: string; set: string }>();
+  const { entry: entryId, set: setId } = useRouteParams<'entry' | 'set'>();
   const { workout, exercisesById, dispatch } = useActiveWorkout();
   const preferences = usePreferences();
   // If preferences fail to load, the default scale is fine for editing a set.
@@ -98,7 +99,8 @@ export default function SetDetailSheet() {
             ))}
       </ScrollView>
 
-      {set.modifiers.some((m) => m === 'shortened_partials' || m === 'lengthened_partials') && (
+      {/* Turning the last partials modifier off clears the count too (workoutReducer updateSet). */}
+      {isPartialRepSet(set) && (
         <>
           <SectionHeader title="Partial reps" />
           <Stepper label="Partial reps" value={set.partialReps ?? 0} onChange={(partialReps) => update({ partialReps: partialReps || undefined })} />
