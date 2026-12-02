@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import { angleAt, angleFromVertical } from '../src/features/form/angles';
-import { BONES, facingSide, JOINTS, jointAngles, LANDMARK, LANDMARK_COUNT, pointOf, sidePose, STRIDE } from '../src/features/form/pose/landmarks';
+import { BONES, facingSide, isFarBone, JOINTS, jointAngles, LANDMARK, LANDMARK_COUNT, pointOf, sideOfLandmark, sidePose, STRIDE } from '../src/features/form/pose/landmarks';
 import { bufferToUpright, effectiveOrientation, fitTransform, landmarksToUpright, toView, uprightSize, type OverlayGeometry } from '../src/features/form/pose/overlayTransform';
 import { poseAt } from '../src/features/form/skeleton';
 
@@ -102,6 +102,32 @@ describe('landmarks', () => {
     assert.equal(angles.ankle, undefined);
     assert.ok(angles.shin !== undefined && angles.shin >= 0 && angles.shin < 10);
     assert.ok(angles.knee !== undefined);
+  });
+});
+
+describe("the overlay's near and far side", () => {
+  test("a landmark's side: from the shoulders down, the person's left is odd and right even; the face is neither", () => {
+    assert.equal(sideOfLandmark(LANDMARK.leftShoulder), 'left');
+    assert.equal(sideOfLandmark(LANDMARK.rightKnee), 'right');
+    assert.equal(sideOfLandmark(LANDMARK.leftFootIndex), 'left');
+    assert.equal(sideOfLandmark(LANDMARK.rightFootIndex), 'right');
+    assert.equal(sideOfLandmark(LANDMARK.nose), undefined);
+    assert.equal(sideOfLandmark(LANDMARK.leftEar), undefined);
+    assert.equal(sideOfLandmark(33), undefined);
+  });
+
+  test('every bone and joint is on exactly one of the two layers', () => {
+    for (const near of ['left', 'right'] as const) {
+      const far = BONES.filter(([a, b]) => isFarBone(a, b, near));
+      const bright = BONES.filter(([a, b]) => !isFarBone(a, b, near));
+      assert.equal(far.length + bright.length, BONES.length);
+      // Bright: the near side's arm, leg, foot and shoulder-to-hip line.
+      for (const [a, b] of bright) for (const i of [a, b]) assert.equal(sideOfLandmark(i), near);
+      // The lines across the body (shoulders, hips) are drawn faint with the far side.
+      assert.ok(far.some(([a, b]) => a === LANDMARK.leftShoulder && b === LANDMARK.rightShoulder));
+    }
+    assert.ok(!isFarBone(LANDMARK.leftHip, LANDMARK.leftKnee, 'left'));
+    assert.ok(isFarBone(LANDMARK.leftHip, LANDMARK.leftKnee, 'right'));
   });
 });
 

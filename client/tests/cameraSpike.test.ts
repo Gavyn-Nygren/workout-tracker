@@ -35,7 +35,7 @@ import {
   type SpikeSample,
 } from '../src/features/form/spike/metrics';
 import { configForStep, DEFAULT_CONFIG, describeConfig, formatDuration, presetById, RUN_PRESETS, stepAt, totalSeconds } from '../src/features/form/spike/protocol';
-import { AUTOSAVE_NAME, buildReport, cutShortFileName, isCutShort, REPORT_SCHEMA, reportFileName, savedReportNames } from '../src/features/form/spike/report';
+import { AUTOSAVE_NAME, buildReport, cutShortFileName, isCutShort, RAW_POINT_PRESETS, REPORT_SCHEMA, reportFileName, roundLandmarks, savedReportNames } from '../src/features/form/spike/report';
 
 describe('percentiles', () => {
   test('nearest rank, ignoring NaN', () => {
@@ -486,6 +486,19 @@ describe('export', () => {
     assert.equal(report.config.delegate, 'gpu');
     assert.equal(report.engine?.delegateActive, 'cpu');
     assert.equal(report.engine?.asked, 'mediapipe lite gpu', 'which engine it was, since a run can change engines');
+  });
+
+  test('raw points: landmarks rounded for the file, kept by R0 only, and the frame geometry noted', () => {
+    assert.deepEqual(roundLandmarks([0.123456, 0.987654, -0.123456, 0.98765, 0.12345, NaN]), [0.1235, 0.9877, -0.123, 0.99, 0.12, 0]);
+    assert.deepEqual([...RAW_POINT_PRESETS], ['R0']);
+    const point = { ms: 1234, seq: 7, orientation: 'left', mirrored: false, width: 1920, height: 1080, landmarks: roundLandmarks(Array.from({ length: 165 }, (_, i) => i / 165)) };
+    const report = buildReport({ ...input, frame: { orientation: 'left', mirrored: false, width: 1920, height: 1080 }, points: [point] });
+    assert.deepEqual(report.frame, { orientation: 'left', mirrored: false, width: 1920, height: 1080 });
+    assert.equal(report.points?.length, 1);
+    assert.equal(report.points?.[0].landmarks.length, 165);
+    const without = buildReport(input);
+    assert.equal(without.frame, null);
+    assert.equal('points' in without, false, 'a run without raw points has no points key');
   });
 
   test('a run iOS cut short is kept under its own name, and still listed', () => {

@@ -92,6 +92,24 @@ export const JOINTS: readonly number[] = [
 
 export type Side = 'left' | 'right';
 
+/**
+ * Which side of the body a landmark belongs to: from the shoulders down, MediaPipe numbers the
+ * person's left side odd and right side even. The face and the nose count as neither.
+ */
+export function sideOfLandmark(index: number): Side | undefined {
+  'worklet';
+  if (index < 11 || index > 32) return undefined;
+  return index % 2 === 1 ? 'left' : 'right';
+}
+
+/** Whether a bone touches the far side (the one not facing the camera), so the overlay draws it faint. */
+export function isFarBone(a: number, b: number, near: Side): boolean {
+  'worklet';
+  const sa = sideOfLandmark(a);
+  const sb = sideOfLandmark(b);
+  return (sa !== undefined && sa !== near) || (sb !== undefined && sb !== near);
+}
+
 const SIDE_POINTS: Record<Side, { ear: number; shoulder: number; hip: number; knee: number; ankle: number; heel: number; toe: number }> = {
   left: { ear: L.leftEar, shoulder: L.leftShoulder, hip: L.leftHip, knee: L.leftKnee, ankle: L.leftAnkle, heel: L.leftHeel, toe: L.leftFootIndex },
   right: { ear: L.rightEar, shoulder: L.rightShoulder, hip: L.rightHip, knee: L.rightKnee, ankle: L.rightAnkle, heel: L.rightHeel, toe: L.rightFootIndex },

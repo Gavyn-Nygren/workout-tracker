@@ -61,7 +61,7 @@ import {
   type UiWindow,
 } from './metrics';
 import { configForStep, DEFAULT_CONFIG, describeConfig, presetById, stepAt, totalSeconds, type RunId, type RunPreset, type SpikeConfig } from './protocol';
-import { AUTOSAVE_NAME, buildReport, cutShortFileName, reportFileName, savedReportNames, type SpikeConditions, type SpikeEvent, type SpikeRecording, type SpikeScreenSettings } from './report';
+import { AUTOSAVE_NAME, buildReport, cutShortFileName, RAW_POINT_PRESETS, reportFileName, roundLandmarks, savedReportNames, type RawPoint, type SpikeFrameInfo, type SpikeConditions, type SpikeEvent, type SpikeRecording, type SpikeScreenSettings } from './report';
 import { SkeletonOverlay, type LivePose, type OverlaySettings } from './SkeletonOverlay';
 import { SpikeControls, SpikeReadout, type BigAngle, type CalibrationReading, type OverlayChoice, type RecentAngles, type SpikeView } from './SpikePanels';
 import { useClipRecorder, type FinishedClip } from './useClipRecorder';
@@ -84,6 +84,8 @@ export type ActiveRun = {
   samples: SpikeSample[];
   events: SpikeEvent[];
   recordings: SpikeRecording[];
+  /** R0 only: every pose read, raw (report.ts RAW_POINT_PRESETS). */
+  points?: RawPoint[];
 };
 
 export type FinishedRun = { name: string; json: string; summary: RunSummary; steps: StepSummary[]; completed: boolean; presetTitle: string };
@@ -226,6 +228,8 @@ function Spike() {
   // When the engine last (re)loaded, in Date.now() time: a pose written before it came from the
   // old engine, whose points are in another space.
   const configuredWallAt = useRef(0);
+  // The newest pose's frame geometry, for the report.
+  const lastFrame = useRef<SpikeFrameInfo | null>(null);
   const lastUiAt = useRef(0);
   const drops = useRef<DropCounts>(emptyDrops());
   const previousPerf = useRef<PerfReading | undefined>(undefined);
@@ -475,6 +479,8 @@ function Spike() {
         events: active.events,
         recordings: active.recordings,
         samples: active.samples,
+        frame: lastFrame.current,
+        points: active.points,
         completed,
       });
       const name = fileName ?? reportFileName(createdAt, active.preset.id);
@@ -530,6 +536,7 @@ function Spike() {
         samples: [],
         events: [{ t: 0, kind: 'start', detail: `${preset.title} (${Math.round(totalSeconds(preset) / 60)} min): ${describeConfig(config)}` }],
         recordings: [],
+        ...(RAW_POINT_PRESETS.includes(preset.id) ? { points: [] } : {}),
       };
       active.events.push({ t: 0, kind: 'step', detail: preset.steps[0].label });
       // The engine as it stands: a run with the same settings doesn't reload it, so nothing else would say.
@@ -691,6 +698,20 @@ function Spike() {
         };
         recordAngles(angleWindow.current, reading);
         recent.push({ at: now, reading });
+        lastFrame.current = { orientation: p.orientation, mirrored: p.mirrored, width: p.bufferWidth, height: p.bufferHeight };
+        // R0 keeps every pose read, raw, so the model can be checked offline (once per new frame).
+        const points = runRef.current?.points;
+        if (points && runRef.current && points[points.length - 1]?.seq !== p.seq) {
+          points.push({
+            ms: Math.round(now - runRef.current.startedAt),
+            seq: p.seq,
+            orientation: p.orientation,
+            mirrored: p.mirrored,
+            width: p.bufferWidth,
+            height: p.bufferHeight,
+            landmarks: roundLandmarks(p.landmarks),
+          });
+        }
       }
       while (recent.length > 0 && now - recent[0].at > RECENT_ANGLE_MS) recent.shift();
       tick += 1;

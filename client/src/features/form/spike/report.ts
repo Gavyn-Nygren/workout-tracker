@@ -22,6 +22,29 @@ export type SpikeScreenSettings = { orientationMode: string; points: string; swa
  */
 export type SpikeEngineState = { asked?: string; ok: boolean; delegateActive: string; loadMs: number; error?: string };
 
+/**
+ * One pose as the engine returned it, for checking the model offline: MediaPipe's 33 landmarks as
+ * [x, y, z, visibility, presence] fractions of the frame (rounded), with the frame's size and how
+ * VisionCamera labelled it. `ms` is milliseconds since the run started.
+ */
+export type RawPoint = { ms: number; seq: number; orientation: string; mirrored: boolean; width: number; height: number; landmarks: number[] };
+
+/** The last frame's geometry, so a report says how the camera delivered its frames. */
+export type SpikeFrameInfo = { orientation: string; mirrored: boolean; width: number; height: number };
+
+/** Only R0 (a minute) keeps its raw points: about 1 MB. Longer runs would be tens of MB. */
+export const RAW_POINT_PRESETS: readonly (RunId | 'manual')[] = ['R0'];
+
+/** A landmark array rounded for the file: x and y to 4 places, z to 3, visibility and presence to 2. */
+export function roundLandmarks(landmarks: readonly number[]): number[] {
+  return landmarks.map((value, i) => {
+    if (!Number.isFinite(value)) return 0;
+    const places = i % 5 < 2 ? 4 : i % 5 === 2 ? 3 : 2;
+    const f = 10 ** places;
+    return Math.round(value * f) / f;
+  });
+}
+
 export type SpikeDevice = { modelId: string | null; modelName: string | null; osVersion: string | null; formSupported: boolean };
 
 export type SpikeReportInput = {
@@ -37,8 +60,12 @@ export type SpikeReportInput = {
   screen: SpikeScreenSettings;
   /** What the camera settled on (frame rate, pixel format), if VisionCamera said. */
   session?: Record<string, string | number | boolean | null>;
+  /** How the camera labelled its frames (from the newest pose), if a pose was seen. */
+  frame?: SpikeFrameInfo | null;
   events: readonly SpikeEvent[];
   recordings: readonly SpikeRecording[];
+  /** R0 only: every pose read, raw. */
+  points?: readonly RawPoint[];
   samples: readonly SpikeSample[];
   /** True when the run ran to its end; false when it was stopped or the screen closed. */
   completed: boolean;
@@ -56,6 +83,7 @@ export type SpikeReport = {
   engine: SpikeEngineState | null;
   screen: SpikeScreenSettings;
   session?: Record<string, string | number | boolean | null>;
+  frame: SpikeFrameInfo | null;
   summary: RunSummary;
   /** One summary per step (R1's engines, R3's sets and rests). */
   steps: StepSummary[];
@@ -63,6 +91,7 @@ export type SpikeReport = {
   events: SpikeEvent[];
   recordings: SpikeRecording[];
   samples: SpikeSample[];
+  points?: RawPoint[];
 };
 
 /** NaN and Infinity aren't JSON; they become null. */
@@ -85,12 +114,14 @@ export function buildReport(input: SpikeReportInput): SpikeReport {
     engine: input.engine ?? null,
     screen: input.screen,
     session: input.session,
+    frame: input.frame ?? null,
     summary: summarizeRun(input.samples),
     steps: summarizeSteps(input.samples),
     storage: { recordings: input.recordings.length, seconds, megabytes: bytes / 1_000_000, megabytesPerMinute: megabytesPerMinute(bytes, seconds) },
     events: [...input.events],
     recordings: [...input.recordings],
     samples: [...input.samples],
+    ...(input.points ? { points: [...input.points] } : {}),
   });
 }
 

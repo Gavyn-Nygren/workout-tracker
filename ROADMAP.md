@@ -534,6 +534,15 @@ Everything works on one phone, offline, with no server.
   - *Onboarding: a double tap on Continue doesn't skip a question; VoiceOver reads "Bodyweight, pounds" once.*
 - [ ] Measure frame rate, latency, battery use, and heat (from the exported runs).
   - *R0, 2026-12-01 (iPhone 15 Pro Max, iOS 27.2.1, front camera, MediaPipe lite on the GPU, 1920 × 1080 frames, recording; stopped at 35 s): the skeleton fits the body joint for joint with the default settings. 30 frames a second processed, none dropped, no errors; pose found in 95% of frames; inference p50 11 ms, p95 25 ms; capture to skeleton on screen p50 53 ms, p95 72 ms (about 37 ms of it is the camera's own delay before the plugin runs); CPU about 60% of one core; memory 1.2-1.4 GB in the development build, steady; heat nominal.*
+  - *Live sets, 2026-12-01 (one R0 each, lite on the GPU, front camera, 3 m, side-on; files in the owner's Documents\g42-runs). Speed held at 30 fps with no drops in all five; video is about 115 MB a minute (H.264, 1080p). Tracking, from the per-second angles:*
+    - *Squats: clean. 8 reps, knee 44-50° at the bottom every rep, a pose in every set frame, never the other leg.*
+    - *Split squats: mostly plausible; at a few bottoms the near-leg label jumps to the rear leg.*
+    - *RDLs: the hip angle tracks; the knee and ankle don't (knee under 30° in 19 of 39 set-seconds, swings of 100° within a second), worst when bent over with the weight in front of the shins.*
+    - *Standing calf raises: steady tracking, but the near knee read about 110° all set (posture to confirm with the owner).*
+    - *Seated calf raises (bench, weight on the knees): the knee and feet were almost never found (40 of 42 set-seconds).*
+    - *The ankle angle (knee-ankle-toe) reads about 105-120° standing and barely follows squat depth, so it isn't usable yet.*
+  - *Diagnosis (three investigators and a skeptic): no bug in the recorded angles; the pipeline, the orientation fed to MediaPipe and the angle maths check out. The failures are the lite model misplacing or losing the near lower leg in hinges, split stances and seated positions, plus occlusion by the weight or bench. A bigger model may help the first but not occlusion, and re-finding a lost person uses the same detector in lite, full and heavy. Open: the front camera's skeleton may be drawn as a mirror image of the preview (display only; VisionCamera reports frames as unmirrored while the preview is mirrored).*
+  - *Added for the next runs: R0 saves every pose read raw (about 1 MB), each report notes the frame's orientation and mirroring, and the skeleton draws the side facing the camera bright and the far side faint.*
   - *The owner films with the front camera (no tripod yet); the back camera would be the tripod setup. Runs use the front camera. The file now records the joint angles every second, and a big angle readout can be read from 3 m, since the panel can't.*
 - [ ] Set the analysis latency, battery, and storage targets the spec left open.
 - [ ] Go/no-go, then merge the branch.
