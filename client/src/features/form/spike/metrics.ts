@@ -291,6 +291,101 @@ export function megabytesPerMinute(bytes: number, seconds: number): number {
 }
 
 /** One per-second row of a run, as exported. */
+// MARK: - Joint angles (JS thread, about 10 readings a second)
+
+/** The angles that are tracked over time: the ones the movement families need. */
+export const TRACKED_ANGLES = ['knee', 'hip', 'ankle'] as const;
+export type TrackedAngle = (typeof TRACKED_ANGLES)[number];
+
+/** One reading of the facing side's angles (degrees; missing when a point wasn't seen), and its foot points. */
+export type AngleReading = { side: 'left' | 'right'; knee?: number; hip?: number; ankle?: number; heelSeen: boolean; toeSeen: boolean };
+
+export type Range = { min: number; max: number };
+
+/** A second of angle readings: how many had a pose, each angle's range, and how often the foot was seen. */
+export type AngleSecond = {
+  readings: number;
+  /** The side most readings faced, or 'mixed' when it was even. */
+  side: 'left' | 'right' | 'mixed';
+  knee?: Range;
+  hip?: Range;
+  ankle?: Range;
+  heelSeen: number;
+  toeSeen: number;
+};
+
+export type AngleWindow = { readings: AngleReading[] };
+
+export function newAngleWindow(): AngleWindow {
+  return { readings: [] };
+}
+
+export function recordAngles(window: AngleWindow, reading: AngleReading): void {
+  window.readings.push(reading);
+}
+
+function rangeOf(values: readonly (number | undefined)[]): Range | undefined {
+  const finite = values.filter((v): v is number => v !== undefined && Number.isFinite(v));
+  if (finite.length === 0) return undefined;
+  return { min: Math.min(...finite), max: Math.max(...finite) };
+}
+
+/** The second's angles, or undefined when no reading had a pose. */
+export function closeAngleWindow(window: AngleWindow): AngleSecond | undefined {
+  const r = window.readings;
+  if (r.length === 0) return undefined;
+  const left = r.filter((x) => x.side === 'left').length;
+  const right = r.length - left;
+  const second: AngleSecond = {
+    readings: r.length,
+    side: left > right ? 'left' : right > left ? 'right' : 'mixed',
+    heelSeen: r.filter((x) => x.heelSeen).length / r.length,
+    toeSeen: r.filter((x) => x.toeSeen).length / r.length,
+  };
+  for (const name of TRACKED_ANGLES) {
+    const range = rangeOf(r.map((x) => x[name]));
+    if (range) second[name] = range;
+  }
+  return second;
+}
+
+/**
+ * An angle's lowest and highest values over the recent readings (the big readout's "last 5 s",
+ * so a rep's bottom can be read after standing up). Undefined when none had it.
+ */
+export function recentRange(readings: readonly AngleReading[], name: TrackedAngle): Range | undefined {
+  return rangeOf(readings.map((x) => x[name]));
+}
+
+/** The run's angles: each one's range over the seconds that had it, and how often the foot was seen. */
+export type AngleSummary = {
+  seconds: number;
+  side: 'left' | 'right' | 'mixed' | null;
+  knee?: Range;
+  hip?: Range;
+  ankle?: Range;
+  heelSeenShare: number;
+  toeSeenShare: number;
+};
+
+export function summarizeAngles(seconds: readonly AngleSecond[]): AngleSummary {
+  const readings = seconds.reduce((n, s) => n + s.readings, 0);
+  const weighted = (key: 'heelSeen' | 'toeSeen') => (readings > 0 ? seconds.reduce((n, s) => n + s[key] * s.readings, 0) / readings : NaN);
+  const left = seconds.filter((s) => s.side === 'left').length;
+  const right = seconds.filter((s) => s.side === 'right').length;
+  const summary: AngleSummary = {
+    seconds: seconds.length,
+    side: seconds.length === 0 ? null : left > right ? 'left' : right > left ? 'right' : 'mixed',
+    heelSeenShare: weighted('heelSeen'),
+    toeSeenShare: weighted('toeSeen'),
+  };
+  for (const name of TRACKED_ANGLES) {
+    const ranges = seconds.map((s) => s[name]).filter((x): x is Range => x !== undefined);
+    if (ranges.length > 0) summary[name] = { min: Math.min(...ranges.map((x) => x.min)), max: Math.max(...ranges.map((x) => x.max)) };
+  }
+  return summary;
+}
+
 export type SpikeSample = {
   /** Seconds since the run started. */
   t: number;
@@ -308,6 +403,8 @@ export type SpikeSample = {
   perf?: PerfReading;
   cpuPercent?: number;
   battery?: BatteryReading;
+  /** The facing side's joint angles over the second, when a pose was found. */
+  angles?: AngleSecond;
 };
 
 export type RunSummary = {
@@ -330,6 +427,8 @@ export type RunSummary = {
   frameSize: string | null;
   thermal: ReturnType<typeof thermalTimeline>;
   battery: ReturnType<typeof batteryDrain>;
+  /** Joint angles over the seconds the camera was meant to be on (settling ones left out). */
+  angles: AngleSummary;
 };
 
 /**
@@ -381,6 +480,7 @@ export function summarizeRun(samples: readonly SpikeSample[]): RunSummary {
   const footprints = samples.map((s) => s.perf?.footprintMB).filter((v): v is number => v !== undefined && v >= 0);
   const thermal = thermalTimeline(samples.filter((s) => s.perf).map((s) => ({ t: s.t, thermalState: s.perf!.thermalState })));
   const battery = batteryDrain(samples.map((s) => s.battery).filter((b): b is BatteryReading => b !== undefined));
+  const angles = summarizeAngles(samples.filter((s) => s.cameraOn !== false && !s.settling).map((s) => s.angles).filter((a): a is AngleSecond => a !== undefined));
   return {
     seconds: samples.length > 0 ? samples[samples.length - 1].t - samples[0].t : 0,
     processedFps: { median: median(cams.map((c) => c.fps)), min: cams.length > 0 ? Math.min(...cams.map((c) => c.fps)) : NaN },
@@ -398,6 +498,7 @@ export function summarizeRun(samples: readonly SpikeSample[]): RunSummary {
     frameSize,
     thermal,
     battery,
+    angles,
   };
 }
 

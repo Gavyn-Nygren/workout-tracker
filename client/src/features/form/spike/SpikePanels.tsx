@@ -7,7 +7,7 @@ import { spacing, radius } from '@/theme/tokens';
 import type { JointAngles, Side } from '../pose/landmarks';
 import type { PointSpace } from '../pose/overlayTransform';
 import type { OverlaySettings } from './SkeletonOverlay';
-import { batteryDrain, clockLooksRight, thermalName, totalDrops, worstThermal, type BatteryReading, type CameraSecond, type PerfReading, type RunSummary, type SpikeSample, type UiSecond } from './metrics';
+import { batteryDrain, clockLooksRight, thermalName, totalDrops, worstThermal, type Range, type BatteryReading, type CameraSecond, type PerfReading, type RunSummary, type SpikeSample, type UiSecond } from './metrics';
 import { describeConfig, formatDuration, RUN_PRESETS, totalSeconds, type RunId, type SpikeConfig } from './protocol';
 import { isCutShort, type SpikeConditions } from './report';
 import type { ActiveRun, FinishedRun } from './CameraSpike';
@@ -24,6 +24,12 @@ export type SpikeView = {
   runSummary?: RunSummary;
 };
 
+/** Which angle the big readout shows (readable from about 3 m), or off. */
+export type BigAngle = 'off' | 'knee' | 'hip' | 'ankle';
+
+/** Each tracked angle's low and high over the last few seconds. */
+export type RecentAngles = { knee?: Range; hip?: Range; ankle?: Range };
+
 export type CalibrationReading = { offByPoints: number; orientation: string; mirrored: boolean; bufferWidth: number; bufferHeight: number; error?: string };
 
 const PANEL = 'rgba(0,0,0,0.62)';
@@ -38,13 +44,15 @@ export function SpikeReadout(props: {
   session: Record<string, string | number | boolean | null>;
   calibration: CalibrationReading | null;
   angles: { side: Side; angles: JointAngles } | null;
+  recentAngles: RecentAngles | null;
+  bigAngle: BigAngle;
   lastClip: FinishedClip | null;
   problem: string | null;
   pointSpace: PointSpace;
   run: ActiveRun | null;
   onClose: () => void;
 }) {
-  const { view, config, engine, session, calibration, angles, lastClip, problem, run } = props;
+  const { view, config, engine, session, calibration, angles, recentAngles, bigAngle, lastClip, problem, run } = props;
   const [compact, setCompact] = useState(false);
   const cam = view.cam;
   const ui = view.ui;
@@ -82,53 +90,88 @@ export function SpikeReadout(props: {
           <Icon name={compact ? 'chevron.down' : 'chevron.up'} size={16} color="#FFFFFF" />
         </Pressable>
       </View>
-      <Line text={engineLine} tone={config.pose && engine && !engine.ok ? 'error' : 'primary'} />
-      <Line
-        text={`Camera ${n(Number(session.fps ?? NaN))} fps chosen · ${n(delivered, 1)} in · ${n(cam?.fps, 1)} processed · drops ${drops ? totalDrops(drops) : 0}/s${drops && totalDrops(drops) > 0 ? ` (late ${drops.late}, busy ${drops.outOfBuffers})` : ''}`}
-      />
-      <Line text={`Inference ${n(cam?.inferP50)} ms (p95 ${n(cam?.inferP95)}, max ${n(cam?.inferMax)}) · pose age ${n(cam?.ageP50)} ms (p95 ${n(cam?.ageP95)})`} />
-      <Line
-        text={`Overlay ${n(ui?.overlayFps, 1)} fps on ${n(ui?.refreshHz)} Hz · UI lag ${n(ui?.lagP50)} ms · capture→screen ≈ ${cam && ui ? n(cam.ageP50 + ui.lagP50) : '–'} ms`}
-      />
-      <Line
-        text={`Heat ${perf ? thermalName(perf.thermalState) : '–'} · pressure ${perf?.pressureLevel ?? '–'} · CPU ${n(view.cpuPercent)}% · memory ${n(perf?.footprintMB)} MB`}
-        tone={perf && perf.thermalState >= 2 ? 'warning' : 'primary'}
-      />
-      {!compact && (
+      {bigAngle !== 'off' ? (
         <>
-          <Line
-            text={`Battery ${level !== undefined && level >= 0 ? `${Math.round(level * 100)}%` : '–'}${view.battery?.charging ? ' charging (unplug for battery numbers)' : ''}${perf?.lowPowerMode ? ' · Low Power Mode on' : ''}${drain && Number.isFinite(drain.percentPerHour) ? ` · ${n(drain.percentPerHour)}%/h${drain.precise ? '' : ' (rough)'}` : ''}`}
-            tone={view.battery?.charging || perf?.lowPowerMode ? 'warning' : 'primary'}
-          />
-          <Line
-            text={
-              cam && cam.frames > 0
-                ? `Pose in ${n((cam.poses / cam.frames) * 100)}% of frames${angles ? ` · ${angles.side} side: knee ${n(angles.angles.knee)}°, hip ${n(angles.angles.hip)}°, ankle ${n(angles.angles.ankle)}°, shin ${n(angles.angles.shin)}°, torso ${n(angles.angles.torso)}°` : ''}`
-                : 'No frames processed yet'
-            }
-          />
-          {calibration && (
-            <Line
-              text={`${
-                calibration.error
-                  ? `Overlay check: ${calibration.error}`
-                  : `Overlay check: ${calibration.offByPoints < 8 ? 'matches' : 'off by'} ${n(calibration.offByPoints)} pt`
-              } · frames ${calibration.bufferWidth}×${calibration.bufferHeight}, labelled ${calibration.orientation}${calibration.mirrored ? ', mirrored' : ''} · points ${props.pointSpace}`}
-              tone={!calibration.error && calibration.offByPoints >= 8 ? 'warning' : 'primary'}
-            />
-          )}
-          {clock === false && <Line text="Clock check failed: pose ages aren't between 0 and 1 s, so latency numbers are wrong." tone="error" />}
-          {lastClip && (
-            <Line
-              text={`Last clip ${n(lastClip.seconds)} s, ${n(lastClip.bytes / 1_000_000, 1)} MB (${n(lastClip.bytes / 1_000_000 / (lastClip.seconds / 60))} MB/min, ${lastClip.codec === 'h265' ? 'HEVC' : lastClip.codec === 'h264' ? 'H.264' : 'default codec'})`}
-            />
-          )}
-          {summary && (
-            <Line text={`So far: ${n(summary.processedFps.median, 1)} fps median (min ${n(summary.processedFps.min, 1)}) · inference p95 ${n(summary.inferMs.p95)} ms · capture→screen p95 ${n(summary.endToEndMs.p95)} ms`} />
-          )}
+          <BigAngleReadout name={bigAngle} side={angles?.side} now={angles?.angles[bigAngle]} recent={recentAngles?.[bigAngle]} />
           {problem && <Line text={problem} tone="error" />}
         </>
+      ) : (
+        <>
+          <Line text={engineLine} tone={config.pose && engine && !engine.ok ? 'error' : 'primary'} />
+          <Line
+            text={`Camera ${n(Number(session.fps ?? NaN))} fps chosen · ${n(delivered, 1)} in · ${n(cam?.fps, 1)} processed · drops ${drops ? totalDrops(drops) : 0}/s${drops && totalDrops(drops) > 0 ? ` (late ${drops.late}, busy ${drops.outOfBuffers})` : ''}`}
+          />
+          <Line text={`Inference ${n(cam?.inferP50)} ms (p95 ${n(cam?.inferP95)}, max ${n(cam?.inferMax)}) · pose age ${n(cam?.ageP50)} ms (p95 ${n(cam?.ageP95)})`} />
+          <Line
+            text={`Overlay ${n(ui?.overlayFps, 1)} fps on ${n(ui?.refreshHz)} Hz · UI lag ${n(ui?.lagP50)} ms · capture→screen ≈ ${cam && ui ? n(cam.ageP50 + ui.lagP50) : '–'} ms`}
+          />
+          <Line
+            text={`Heat ${perf ? thermalName(perf.thermalState) : '–'} · pressure ${perf?.pressureLevel ?? '–'} · CPU ${n(view.cpuPercent)}% · memory ${n(perf?.footprintMB)} MB`}
+            tone={perf && perf.thermalState >= 2 ? 'warning' : 'primary'}
+          />
+          {!compact && (
+            <>
+              <Line
+                text={`Battery ${level !== undefined && level >= 0 ? `${Math.round(level * 100)}%` : '–'}${view.battery?.charging ? ' charging (unplug for battery numbers)' : ''}${perf?.lowPowerMode ? ' · Low Power Mode on' : ''}${drain && Number.isFinite(drain.percentPerHour) ? ` · ${n(drain.percentPerHour)}%/h${drain.precise ? '' : ' (rough)'}` : ''}`}
+                tone={view.battery?.charging || perf?.lowPowerMode ? 'warning' : 'primary'}
+              />
+              <Line
+                text={
+                  cam && cam.frames > 0
+                    ? `Pose in ${n((cam.poses / cam.frames) * 100)}% of frames${angles ? ` · ${angles.side} side: knee ${n(angles.angles.knee)}°, hip ${n(angles.angles.hip)}°, ankle ${n(angles.angles.ankle)}°, shin ${n(angles.angles.shin)}°, torso ${n(angles.angles.torso)}°` : ''}`
+                    : 'No frames processed yet'
+                }
+              />
+              {calibration && (
+                <Line
+                  text={`${
+                    calibration.error
+                      ? `Overlay check: ${calibration.error}`
+                      : `Overlay check: ${calibration.offByPoints < 8 ? 'matches' : 'off by'} ${n(calibration.offByPoints)} pt`
+                  } · frames ${calibration.bufferWidth}×${calibration.bufferHeight}, labelled ${calibration.orientation}${calibration.mirrored ? ', mirrored' : ''} · points ${props.pointSpace}`}
+                  tone={!calibration.error && calibration.offByPoints >= 8 ? 'warning' : 'primary'}
+                />
+              )}
+              {clock === false && <Line text="Clock check failed: pose ages aren't between 0 and 1 s, so latency numbers are wrong." tone="error" />}
+              {lastClip && (
+                <Line
+                  text={`Last clip ${n(lastClip.seconds)} s, ${n(lastClip.bytes / 1_000_000, 1)} MB (${n(lastClip.bytes / 1_000_000 / (lastClip.seconds / 60))} MB/min, ${lastClip.codec === 'h265' ? 'HEVC' : lastClip.codec === 'h264' ? 'H.264' : 'default codec'})`}
+                />
+              )}
+              {summary && (
+                <Line text={`So far: ${n(summary.processedFps.median, 1)} fps median (min ${n(summary.processedFps.min, 1)}) · inference p95 ${n(summary.inferMs.p95)} ms · capture→screen p95 ${n(summary.endToEndMs.p95)} ms`} />
+              )}
+              {problem && <Line text={problem} tone="error" />}
+            </>
+          )}
+        </>
       )}
+    </View>
+  );
+}
+
+const ANGLE_LABEL: Record<Exclude<BigAngle, 'off'>, string> = { knee: 'Knee', hip: 'Hip', ankle: 'Ankle' };
+
+/**
+ * One angle in numbers big enough to read from where you film (about 3 m): now, and its low and
+ * high over the last 5 seconds, so a rep's bottom can be read after standing up.
+ */
+function BigAngleReadout({ name, side, now, recent }: { name: Exclude<BigAngle, 'off'>; side?: Side; now?: number; recent?: Range }) {
+  const label = `${side ? `${side === 'left' ? 'Left' : 'Right'} ${ANGLE_LABEL[name].toLowerCase()}` : ANGLE_LABEL[name]}`;
+  return (
+    <View style={styles.big} accessibilityLabel={`${label} ${n(now)} degrees. Last 5 seconds ${n(recent?.min)} to ${n(recent?.max)} degrees.`}>
+      <AppText variant="headline" numeric maxFontSizeMultiplier={1}>
+        {label}
+      </AppText>
+      <AppText numeric maxFontSizeMultiplier={1} style={styles.bigNow}>
+        {now === undefined ? '–' : `${n(now)}°`}
+      </AppText>
+      <AppText numeric maxFontSizeMultiplier={1} style={styles.bigRange}>
+        {recent ? `${n(recent.min)}–${n(recent.max)}°` : '–'}
+      </AppText>
+      <AppText variant="caption" tone="secondary" maxFontSizeMultiplier={1}>
+        Low and high over the last 5 s
+      </AppText>
     </View>
   );
 }
@@ -153,6 +196,8 @@ export function SpikeControls(props: {
   onOrientationMode: (mode: PoseOrientationMode) => void;
   overlay: Overlay;
   onOverlay: (overlay: Overlay) => void;
+  bigAngle: BigAngle;
+  onBigAngle: (bigAngle: BigAngle) => void;
   conditions: SpikeConditions;
   onConditions: (conditions: SpikeConditions) => void;
   run: ActiveRun | null;
@@ -198,7 +243,7 @@ export function SpikeControls(props: {
         <View style={styles.lastRunBlock}>
           <View style={styles.lastRun}>
             <AppText variant="caption" numeric style={styles.flex}>
-              {`${lastRun.presetTitle} ${lastRun.completed ? 'finished' : 'stopped'}: ${n(lastRun.summary.processedFps.median, 1)} fps, inference p95 ${n(lastRun.summary.inferMs.p95)} ms. Saved as ${lastRun.name}.`}
+              {`${lastRun.presetTitle} ${lastRun.completed ? 'finished' : 'stopped'}: ${n(lastRun.summary.processedFps.median, 1)} fps, inference p95 ${n(lastRun.summary.inferMs.p95)} ms.${angleLine(lastRun.summary.angles)} Saved as ${lastRun.name}.`}
             </AppText>
             <Button title="Export" size="sm" icon="square.and.arrow.up" onPress={props.onExport} />
           </View>
@@ -328,6 +373,19 @@ export function SpikeControls(props: {
               onChange={(v) => set('analysisSize', v)}
             />
           </Setting>
+          <Setting label="Big angle readout">
+            <SegmentedControl
+              label="Big angle readout"
+              options={[
+                { value: 'off', label: 'Off' },
+                { value: 'knee', label: 'Knee' },
+                { value: 'hip', label: 'Hip' },
+                { value: 'ankle', label: 'Ankle' },
+              ]}
+              value={props.bigAngle}
+              onChange={props.onBigAngle}
+            />
+          </Setting>
           <Setting label="Skeleton overlay">
             <SegmentedControl label="Skeleton overlay" options={onOff} value={config.overlay ? 'on' : 'off'} onChange={(v) => set('overlay', v === 'on')} />
           </Setting>
@@ -426,6 +484,13 @@ export function SpikeControls(props: {
   );
 }
 
+/** " Knee 84–176°, hip 70–178°." for the angles a run saw, or nothing. */
+function angleLine(angles: RunSummary['angles'] | undefined): string {
+  if (!angles) return '';
+  const parts = (['knee', 'hip', 'ankle'] as const).filter((name) => angles[name]).map((name) => `${name} ${n(angles[name]!.min)}–${n(angles[name]!.max)}°`);
+  return parts.length > 0 ? ` ${parts.join(', ').replace(/^./, (c) => c.toUpperCase())}.` : '';
+}
+
 function Setting({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <View style={styles.setting}>
@@ -449,4 +514,7 @@ const styles = StyleSheet.create({
   setting: { gap: spacing.xxs },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   flex: { flex: 1 },
+  big: { alignItems: 'center', paddingVertical: spacing.xs, gap: spacing.xxs },
+  bigNow: { fontSize: 96, lineHeight: 104, fontWeight: '700', color: '#FFFFFF' },
+  bigRange: { fontSize: 56, lineHeight: 62, fontWeight: '600', color: '#FFFFFF' },
 });

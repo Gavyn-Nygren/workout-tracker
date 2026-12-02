@@ -533,6 +533,8 @@ Everything works on one phone, offline, with no server.
   - *A new workout shows no "~45 min" until it has sets, then a time that follows them.*
   - *Onboarding: a double tap on Continue doesn't skip a question; VoiceOver reads "Bodyweight, pounds" once.*
 - [ ] Measure frame rate, latency, battery use, and heat (from the exported runs).
+  - *R0, 2026-12-01 (iPhone 15 Pro Max, iOS 27.2.1, front camera, MediaPipe lite on the GPU, 1920 × 1080 frames, recording; stopped at 35 s): the skeleton fits the body joint for joint with the default settings. 30 frames a second processed, none dropped, no errors; pose found in 95% of frames; inference p50 11 ms, p95 25 ms; capture to skeleton on screen p50 53 ms, p95 72 ms (about 37 ms of it is the camera's own delay before the plugin runs); CPU about 60% of one core; memory 1.2-1.4 GB in the development build, steady; heat nominal.*
+  - *The owner films with the front camera (no tripod yet); the back camera would be the tripod setup. Runs use the front camera. The file now records the joint angles every second, and a big angle readout can be read from 3 m, since the panel can't.*
 - [ ] Set the analysis latency, battery, and storage targets the spec left open.
 - [ ] Go/no-go, then merge the branch.
 

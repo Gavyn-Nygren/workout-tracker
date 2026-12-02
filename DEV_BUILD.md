@@ -111,6 +111,7 @@ G4.2 adds the camera, pose detection and a live skeleton, so it needs a Tracker 
 ### Set up once
 
 - Put the phone upright (portrait) on a stand at about hip height, side-on to where you'll stand, about 3 m away, facing the light. The skeleton is only drawn right with the phone upright in this spike. With nobody to film, a side-view squat video playing on a TV or monitor works too.
+- Use the **front camera** (Settings → Camera → Front), so you can see yourself: that's how you'd film your sets without a tripod. Use the same camera for every run.
 - For runs that measure battery and heat: unplug the phone, battery between 30% and 90%, Low Power Mode off, Auto-Brightness off (Settings → Accessibility → Display & Text Size, at the bottom) with brightness about half, a normal room temperature, and the phone in its usual case.
 - Start each run with the phone cool. Wait about 15 minutes between runs.
 
@@ -119,8 +120,8 @@ G4.2 adds the camera, pose detection and a live skeleton, so it needs a Tracker 
 1. Profile → Developer → **Camera spike**. Allow the camera when iOS asks.
 2. Tap **R0 Smoke test** (1 minute) with you or the video in view. Check the top panel:
    - The engine line names MediaPipe on the GPU.
-   - "Overlay check: matches" (back camera). If it says "off by", open Settings at the bottom and try **Quarter turns** → Swapped; the line updates within a second.
-   - The skeleton sits on the body. If the check matches but the skeleton is off or sideways, try **Points are** → Upright, then Buffer. If the skeleton is upside down, or the pose is rarely found, try **Engine sees** → Other turn.
+   - The skeleton sits on the body, joint for joint. (Done on 2026-12-01 with the front camera and the default settings: it fits.) If it's a mirror image, try **Mirror** → Flipped; if it's off or sideways, **Points are** → Upright, then Buffer; if it's upside down, or the pose is rarely found, **Engine sees** → Other turn.
+   - With the back camera only, the line "Overlay check: matches" also checks the maths. If it says "off by", try **Quarter turns** → Swapped.
    - Tell me which settings worked, if you changed any.
    - No red "Clock check failed" line.
 3. Tap **Export** when R0 finishes, and save the file to iCloud Drive or OneDrive, or mail it to yourself.
@@ -129,7 +130,10 @@ G4.2 adds the camera, pose detection and a live skeleton, so it needs a Tracker 
    - **R2 Soak**, 30 minutes nonstop.
    - **R3 Real session**, about 28 minutes: ten 1-minute sets with the camera off between them.
    - **R4 Battery baseline**, 30 minutes with pose detection off.
-5. **Live sets:** do 2-3 sets each of squats, split squats, RDLs, and standing and seated calf raises, side-on. Watch whether the heel and toe dots stay on your foot and the knee angle in the top panel looks right.
+5. **Live sets:** 2-3 sets each of squats, split squats, RDLs, and standing and seated calf raises, side-on. For each set, tap **R0** (1 minute), do the set, and export it: the file records your knee, hip and ankle angles every second, and how often your heel and toe were found.
+   - To check the angles yourself from 3 m, open Settings → **Big angle readout** and pick Knee (squats, split squats), Hip (RDLs) or Ankle (calf raises). It shows the angle now, and below it the low and high over the last 5 seconds, so after each rep the low number is how deep you went. Standing straight reads about 175-180° at the knee and hip.
+   - Watch whether the heel and toe dots stay on your foot.
+   - If you find a way to prop the phone with the back camera facing you, one R0 that way also checks the tripod setup. It's optional.
 6. Put the exported files on the PC and tell me where they are. I'll read them and propose the targets.
 
 The screen stays awake during a run. Keep Tracker Dev open until it ends: switching apps or locking the phone for more than 10 seconds stops the run and marks it as stopped, since the numbers can't be measured across the gap.

@@ -34,16 +34,22 @@ import {
   addDrop,
   closeCameraWindow,
   closeUiWindow,
+  closeAngleWindow,
   cpuPercent,
   emptyDrops,
   isSettling,
+  newAngleWindow,
   newCameraWindow,
   newUiWindow,
   pressureName,
+  recentRange,
+  recordAngles,
   recordFrame,
   recordUiTick,
   summarizeRun,
   type CameraSecond,
+  type AngleReading,
+  type AngleWindow,
   type CameraWindow,
   type DropCounts,
   type PerfReading,
@@ -56,7 +62,7 @@ import {
 import { configForStep, DEFAULT_CONFIG, describeConfig, presetById, stepAt, totalSeconds, type RunId, type RunPreset, type SpikeConfig } from './protocol';
 import { AUTOSAVE_NAME, buildReport, cutShortFileName, reportFileName, savedReportNames, type SpikeConditions, type SpikeEvent, type SpikeRecording, type SpikeScreenSettings } from './report';
 import { SkeletonOverlay, type LivePose, type OverlaySettings } from './SkeletonOverlay';
-import { SpikeControls, SpikeReadout, type CalibrationReading, type OverlayChoice, type SpikeView } from './SpikePanels';
+import { SpikeControls, SpikeReadout, type BigAngle, type CalibrationReading, type OverlayChoice, type RecentAngles, type SpikeView } from './SpikePanels';
 import { useClipRecorder, type FinishedClip } from './useClipRecorder';
 
 /** The newest frame's geometry, for checking the overlay maths against VisionCamera's preview. */
@@ -85,6 +91,10 @@ const MIN_CONFIDENCE = 0.5;
 /** The sampler's tick is this late only when iOS suspended the app (a heavy model load takes a few seconds). */
 const SUSPENDED_GAP_MS = 10_000;
 const STALE_POSE_MS = 500;
+/** Angle readings a second: enough to catch the bottom of a rep. The readout redraws less often. */
+const ANGLE_READS_PER_SECOND = 10;
+/** How far back the big readout's low and high go, so a rep's bottom can be read after standing up. */
+const RECENT_ANGLE_MS = 5000;
 
 /**
  * One plugin object for the app's life. The camera thread's runtime keeps hold of whatever plugin
@@ -194,6 +204,8 @@ function Spike() {
   const [session, setSession] = useState<Record<string, string | number | boolean | null>>({});
   const [calibration, setCalibration] = useState<CalibrationReading | null>(null);
   const [angles, setAngles] = useState<{ side: Side; angles: JointAngles } | null>(null);
+  const [recentAngles, setRecentAngles] = useState<RecentAngles | null>(null);
+  const [bigAngle, setBigAngle] = useState<BigAngle>('off');
   const [lastClip, setLastClip] = useState<FinishedClip | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // Errors from the camera thread, cleared by the next clean second (others stay until a new run).
@@ -209,6 +221,7 @@ function Spike() {
 
   // What the 1-second sampler reads (refs, so the interval always sees the latest).
   const pendingCam = useRef<CameraSecond | undefined>(undefined);
+  const angleWindow = useRef<AngleWindow>(newAngleWindow());
   const lastUiAt = useRef(0);
   const drops = useRef<DropCounts>(emptyDrops());
   const previousPerf = useRef<PerfReading | undefined>(undefined);
@@ -607,6 +620,8 @@ function Spike() {
       }
       const sampleDrops = drops.current;
       drops.current = emptyDrops();
+      const sampleAngles = closeAngleWindow(angleWindow.current);
+      angleWindow.current = newAngleWindow();
       const t = Math.round(elapsed * 10) / 10;
       const sample: SpikeSample = {
         t,
@@ -619,6 +634,7 @@ function Spike() {
         perf,
         cpuPercent: cpu,
         battery: battery.current ? { t, level: battery.current.level, charging: battery.current.charging } : undefined,
+        angles: sampleAngles,
       };
       if (active) {
         active.samples.push(sample);
@@ -642,21 +658,40 @@ function Spike() {
     return () => clearInterval(timer);
   }, [elapsedNow, finishRun, formPose, logEvent, saveReport, uiSecond]);
 
-  // Live angles, four times a second, from the newest pose.
+  // Live angles from the newest pose, 10 times a second: each reading goes into the second's
+  // samples and the big readout's last 5 seconds; the panel redraws every third one.
   useEffect(() => {
+    const recent: { at: number; reading: AngleReading }[] = [];
+    let tick = 0;
     const timer = setInterval(() => {
+      const now = Date.now();
       const p = pose.get();
+      let shown: { side: Side; angles: JointAngles } | null = null;
       // An old pose is from a camera that has since stopped: a frame in flight can land after the clear.
-      if (!p || !p.found || Date.now() - p.writtenAt > STALE_POSE_MS) {
-        setAngles(null);
-        return;
+      if (p && p.found && now - p.writtenAt <= STALE_POSE_MS) {
+        const { pointSpace: space, overlay: o } = latest.current;
+        const upright = landmarksToUpright(p.landmarks, p.orientation, space, o.swapQuarterTurns);
+        const size = uprightSize(p.bufferWidth, p.bufferHeight, p.orientation);
+        const side = sidePose(upright, size.width, size.height, MIN_CONFIDENCE);
+        shown = { side: side.side, angles: jointAngles(side) };
+        const reading: AngleReading = {
+          side: side.side,
+          knee: shown.angles.knee,
+          hip: shown.angles.hip,
+          ankle: shown.angles.ankle,
+          heelSeen: side.heel !== undefined,
+          toeSeen: side.toe !== undefined,
+        };
+        recordAngles(angleWindow.current, reading);
+        recent.push({ at: now, reading });
       }
-      const { pointSpace: space, overlay: o } = latest.current;
-      const upright = landmarksToUpright(p.landmarks, p.orientation, space, o.swapQuarterTurns);
-      const size = uprightSize(p.bufferWidth, p.bufferHeight, p.orientation);
-      const side = sidePose(upright, size.width, size.height, MIN_CONFIDENCE);
-      setAngles({ side: side.side, angles: jointAngles(side) });
-    }, 250);
+      while (recent.length > 0 && now - recent[0].at > RECENT_ANGLE_MS) recent.shift();
+      tick += 1;
+      if (tick % 3 !== 0) return;
+      setAngles(shown);
+      const readings = recent.map((x) => x.reading);
+      setRecentAngles(readings.length > 0 ? { knee: recentRange(readings, 'knee'), hip: recentRange(readings, 'hip'), ankle: recentRange(readings, 'ankle') } : null);
+    }, 1000 / ANGLE_READS_PER_SECOND);
     return () => clearInterval(timer);
   }, [pose]);
 
@@ -750,6 +785,8 @@ function Spike() {
           session={session}
           calibration={calibration}
           angles={angles}
+          recentAngles={recentAngles}
+          bigAngle={bigAngle}
           lastClip={lastClip}
           problem={cameraProblem ?? problem}
           pointSpace={pointSpace}
@@ -765,6 +802,8 @@ function Spike() {
           onOrientationMode={setOrientationMode}
           overlay={overlay}
           onOverlay={setOverlay}
+          bigAngle={bigAngle}
+          onBigAngle={setBigAngle}
           conditions={conditions}
           onConditions={setConditions}
           run={run}

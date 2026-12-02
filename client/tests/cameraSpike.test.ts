@@ -7,6 +7,7 @@ import { describe, test } from 'node:test';
 import {
   addDrop,
   batteryDrain,
+  closeAngleWindow,
   clockLooksRight,
   closeCameraWindow,
   closeUiWindow,
@@ -14,17 +15,22 @@ import {
   emptyDrops,
   isSettling,
   megabytesPerMinute,
+  newAngleWindow,
   newCameraWindow,
   newUiWindow,
   percentile,
   pressureName,
+  recentRange,
+  recordAngles,
   recordFrame,
   recordUiTick,
   summarizeRun,
   summarizeSteps,
   thermalTimeline,
+  summarizeAngles,
   totalDrops,
   worstThermal,
+  type AngleReading,
   type SpikeSample,
 } from '../src/features/form/spike/metrics';
 import { configForStep, DEFAULT_CONFIG, describeConfig, formatDuration, presetById, RUN_PRESETS, stepAt, totalSeconds } from '../src/features/form/spike/protocol';
@@ -292,6 +298,85 @@ describe('run summaries with rests, engine changes and steps', () => {
     assert.deepEqual(steps.map((s) => s.startsAt), [0, 2]);
     assert.equal(steps[0].summary.inferMs.p50, 10);
     assert.equal(steps[1].summary.inferMs.p50, 30);
+  });
+});
+
+describe('joint angles over time', () => {
+  const reading = (knee: number | undefined, patch: Partial<AngleReading> = {}): AngleReading => ({ side: 'left', knee, hip: knee === undefined ? undefined : knee - 10, heelSeen: true, toeSeen: false, ...patch });
+
+  test("a second's readings: each angle's range, the side most faced, and how often the foot was seen", () => {
+    const w = newAngleWindow();
+    for (const knee of [175, 120, 84, 90, 150]) recordAngles(w, reading(knee));
+    recordAngles(w, reading(undefined, { side: 'right', heelSeen: false, toeSeen: true }));
+    const second = closeAngleWindow(w)!;
+    assert.equal(second.readings, 6);
+    assert.equal(second.side, 'left');
+    assert.deepEqual(second.knee, { min: 84, max: 175 });
+    assert.deepEqual(second.hip, { min: 74, max: 165 });
+    assert.equal(second.ankle, undefined, 'never seen, so left out');
+    assert.equal(second.heelSeen, 5 / 6);
+    assert.equal(second.toeSeen, 1 / 6);
+  });
+
+  test('a second with no pose has no angles', () => {
+    assert.equal(closeAngleWindow(newAngleWindow()), undefined);
+  });
+
+  test("the big readout's last few seconds: the low and high of an angle", () => {
+    const readings = [reading(170), reading(95), reading(undefined), reading(168)];
+    assert.deepEqual(recentRange(readings, 'knee'), { min: 95, max: 170 });
+    assert.equal(recentRange(readings, 'ankle'), undefined);
+    assert.equal(recentRange([], 'knee'), undefined);
+  });
+
+  test("a run's angles: the widest range over its seconds, and the foot seen share weighted by readings", () => {
+    const summary = summarizeAngles([
+      { readings: 10, side: 'left', knee: { min: 150, max: 176 }, heelSeen: 1, toeSeen: 0.5 },
+      { readings: 5, side: 'left', knee: { min: 82, max: 140 }, ankle: { min: 95, max: 120 }, heelSeen: 0.2, toeSeen: 0.2 },
+      { readings: 5, side: 'right', knee: { min: 90, max: 170 }, heelSeen: 0, toeSeen: 0 },
+    ]);
+    assert.equal(summary.seconds, 3);
+    assert.equal(summary.side, 'left');
+    assert.deepEqual(summary.knee, { min: 82, max: 176 });
+    assert.deepEqual(summary.ankle, { min: 95, max: 120 });
+    assert.equal(summary.hip, undefined);
+    assert.equal(summary.heelSeenShare, (10 + 1) / 20);
+    assert.equal(summary.toeSeenShare, (5 + 1) / 20);
+    const none = summarizeAngles([]);
+    assert.equal(none.side, null);
+    assert.ok(Number.isNaN(none.heelSeenShare));
+  });
+
+  test("a run summary's angles leave out rests and settling seconds", () => {
+    const base = { step: 'Set', drops: emptyDrops() };
+    const angles = (min: number) => ({ readings: 10, side: 'left' as const, knee: { min, max: 175 }, heelSeen: 1, toeSeen: 1 });
+    const s = summarizeRun([
+      { ...base, t: 0, cameraOn: true, settling: true, angles: angles(20) },
+      { ...base, t: 1, cameraOn: true, settling: false, angles: angles(85) },
+      { ...base, t: 2, cameraOn: false, settling: false, angles: angles(30) },
+    ]);
+    assert.deepEqual(s.angles.knee, { min: 85, max: 175 });
+    assert.equal(s.angles.seconds, 1);
+  });
+
+  test('the report keeps the angles, and its JSON has no NaN', () => {
+    const report = buildReport({
+      createdAt: new Date(2026, 11, 1, 22, 33),
+      presetId: 'R0',
+      presetTitle: 'Smoke test',
+      appVersion: '1.0.0',
+      device: { modelId: 'iPhone16,2', modelName: 'iPhone 15 Pro Max', osVersion: '27.2.1', formSupported: true },
+      conditions: {},
+      config: DEFAULT_CONFIG,
+      screen: { orientationMode: 'frame', points: 'auto (buffer)', swapQuarterTurns: false, flipMirror: false, fit: 'cover' },
+      events: [],
+      recordings: [],
+      samples: [{ t: 1, step: 'Smoke test', drops: emptyDrops(), cameraOn: true, settling: false, angles: { readings: 10, side: 'left', knee: { min: 84, max: 176 }, heelSeen: 1, toeSeen: 0 } }],
+      completed: true,
+    });
+    assert.deepEqual(report.summary.angles.knee, { min: 84, max: 176 });
+    assert.equal(report.samples[0].angles?.knee?.min, 84);
+    assert.deepEqual(JSON.parse(JSON.stringify(report)), report);
   });
 });
 
