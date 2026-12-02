@@ -38,6 +38,7 @@ import {
   cpuPercent,
   emptyDrops,
   isSettling,
+  mainSide,
   newAngleWindow,
   newCameraWindow,
   newUiWindow,
@@ -222,6 +223,9 @@ function Spike() {
   // What the 1-second sampler reads (refs, so the interval always sees the latest).
   const pendingCam = useRef<CameraSecond | undefined>(undefined);
   const angleWindow = useRef<AngleWindow>(newAngleWindow());
+  // When the engine last (re)loaded, in Date.now() time: a pose written before it came from the
+  // old engine, whose points are in another space.
+  const configuredWallAt = useRef(0);
   const lastUiAt = useRef(0);
   const drops = useRef<DropCounts>(emptyDrops());
   const previousPerf = useRef<PerfReading | undefined>(undefined);
@@ -378,6 +382,7 @@ function Spike() {
     const timer = setTimeout(() => {
       const result = formPose.configure({ engine: effective.engine, model: effective.model, delegate: effective.delegate, orientationMode, minConfidence: MIN_CONFIDENCE });
       configuredAt.current = formPose.hostTimeMs;
+      configuredWallAt.current = Date.now();
       setEngineState({ key: engineKey, pose: true, result });
       if (!result.ok) setProblem(result.error ?? 'The engine failed to load');
       logEvent('engine', `${effective.engine} ${effective.model} ${effective.delegate} → ${result.ok ? `${result.delegateActive}, ${Math.round(result.loadMs)} ms` : result.error}`);
@@ -534,6 +539,7 @@ function Spike() {
       // Numbers measured before the run began stay out of it.
       pendingCam.current = undefined;
       drops.current = emptyDrops();
+      angleWindow.current = newAngleWindow();
       stepStartedAt.current = formPose.hostTimeMs;
       lastTickAt.current = Date.now();
       lastAutosaveAt.current = 0;
@@ -667,9 +673,10 @@ function Spike() {
       const now = Date.now();
       const p = pose.get();
       let shown: { side: Side; angles: JointAngles } | null = null;
-      // An old pose is from a camera that has since stopped: a frame in flight can land after the clear.
-      if (p && p.found && now - p.writtenAt <= STALE_POSE_MS) {
-        const { pointSpace: space, overlay: o } = latest.current;
+      // An old pose is from a camera that has since stopped: a frame in flight can land after the
+      // clear. While the engine (re)loads, the newest pose is the old engine's.
+      const { pointSpace: space, overlay: o, engine: loaded } = latest.current;
+      if (p && p.found && now - p.writtenAt <= STALE_POSE_MS && loaded !== null && p.writtenAt >= configuredWallAt.current) {
         const upright = landmarksToUpright(p.landmarks, p.orientation, space, o.swapQuarterTurns);
         const size = uprightSize(p.bufferWidth, p.bufferHeight, p.orientation);
         const side = sidePose(upright, size.width, size.height, MIN_CONFIDENCE);
@@ -689,8 +696,10 @@ function Spike() {
       tick += 1;
       if (tick % 3 !== 0) return;
       setAngles(shown);
+      // The low and high are the side the readout names: the one shown now, else the one most faced.
       const readings = recent.map((x) => x.reading);
-      setRecentAngles(readings.length > 0 ? { knee: recentRange(readings, 'knee'), hip: recentRange(readings, 'hip'), ankle: recentRange(readings, 'ankle') } : null);
+      const side = shown?.side ?? mainSide(readings);
+      setRecentAngles(side ? { knee: recentRange(readings, 'knee', side), hip: recentRange(readings, 'hip', side), ankle: recentRange(readings, 'ankle', side) } : null);
     }, 1000 / ANGLE_READS_PER_SECOND);
     return () => clearInterval(timer);
   }, [pose]);

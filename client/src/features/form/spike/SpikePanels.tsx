@@ -158,8 +158,9 @@ const ANGLE_LABEL: Record<Exclude<BigAngle, 'off'>, string> = { knee: 'Knee', hi
  */
 function BigAngleReadout({ name, side, now, recent }: { name: Exclude<BigAngle, 'off'>; side?: Side; now?: number; recent?: Range }) {
   const label = `${side ? `${side === 'left' ? 'Left' : 'Right'} ${ANGLE_LABEL[name].toLowerCase()}` : ANGLE_LABEL[name]}`;
+  const spoken = `${label}: ${now === undefined ? 'no reading' : `${n(now)} degrees`}. Last 5 seconds: ${recent ? `${n(recent.min)} to ${n(recent.max)} degrees` : 'no reading'}.`;
   return (
-    <View style={styles.big} accessibilityLabel={`${label} ${n(now)} degrees. Last 5 seconds ${n(recent?.min)} to ${n(recent?.max)} degrees.`}>
+    <View style={styles.big} accessible accessibilityLabel={spoken}>
       <AppText variant="headline" numeric maxFontSizeMultiplier={1}>
         {label}
       </AppText>

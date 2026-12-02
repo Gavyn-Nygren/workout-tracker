@@ -290,7 +290,6 @@ export function megabytesPerMinute(bytes: number, seconds: number): number {
   return bytes / 1_000_000 / (seconds / 60);
 }
 
-/** One per-second row of a run, as exported. */
 // MARK: - Joint angles (JS thread, about 10 readings a second)
 
 /** The angles that are tracked over time: the ones the movement families need. */
@@ -302,11 +301,16 @@ export type AngleReading = { side: 'left' | 'right'; knee?: number; hip?: number
 
 export type Range = { min: number; max: number };
 
-/** A second of angle readings: how many had a pose, each angle's range, and how often the foot was seen. */
+/**
+ * A second of angle readings from the side facing the camera: how many, each angle's range, and
+ * how often that foot's heel and toe were seen. The engine sometimes takes the far leg for a
+ * reading or two; those are counted in `otherSide` and left out, so a range is one leg's.
+ */
 export type AngleSecond = {
   readings: number;
-  /** The side most readings faced, or 'mixed' when it was even. */
-  side: 'left' | 'right' | 'mixed';
+  /** The side most readings faced (on a tie, the latest reading's). */
+  side: 'left' | 'right';
+  otherSide: number;
   knee?: Range;
   hip?: Range;
   ankle?: Range;
@@ -330,15 +334,23 @@ function rangeOf(values: readonly (number | undefined)[]): Range | undefined {
   return { min: Math.min(...finite), max: Math.max(...finite) };
 }
 
+/** The side most readings faced; on a tie, the latest reading's. Undefined when there are none. */
+export function mainSide(readings: readonly AngleReading[]): 'left' | 'right' | undefined {
+  if (readings.length === 0) return undefined;
+  const left = readings.filter((x) => x.side === 'left').length;
+  const right = readings.length - left;
+  return left > right ? 'left' : right > left ? 'right' : readings[readings.length - 1].side;
+}
+
 /** The second's angles, or undefined when no reading had a pose. */
 export function closeAngleWindow(window: AngleWindow): AngleSecond | undefined {
-  const r = window.readings;
-  if (r.length === 0) return undefined;
-  const left = r.filter((x) => x.side === 'left').length;
-  const right = r.length - left;
+  const side = mainSide(window.readings);
+  if (side === undefined) return undefined;
+  const r = window.readings.filter((x) => x.side === side);
   const second: AngleSecond = {
     readings: r.length,
-    side: left > right ? 'left' : right > left ? 'right' : 'mixed',
+    side,
+    otherSide: window.readings.length - r.length,
     heelSeen: r.filter((x) => x.heelSeen).length / r.length,
     toeSeen: r.filter((x) => x.toeSeen).length / r.length,
   };
@@ -350,17 +362,21 @@ export function closeAngleWindow(window: AngleWindow): AngleSecond | undefined {
 }
 
 /**
- * An angle's lowest and highest values over the recent readings (the big readout's "last 5 s",
- * so a rep's bottom can be read after standing up). Undefined when none had it.
+ * An angle's lowest and highest values over the recent readings of one side (the big readout's
+ * "last 5 s", so a rep's bottom can be read after standing up). Undefined when none had it.
  */
-export function recentRange(readings: readonly AngleReading[], name: TrackedAngle): Range | undefined {
-  return rangeOf(readings.map((x) => x[name]));
+export function recentRange(readings: readonly AngleReading[], name: TrackedAngle, side: 'left' | 'right'): Range | undefined {
+  return rangeOf(readings.filter((x) => x.side === side).map((x) => x[name]));
 }
 
-/** The run's angles: each one's range over the seconds that had it, and how often the foot was seen. */
+/**
+ * The run's angles from the side it faced most: each angle's range over those seconds, and how
+ * often that foot was seen. Seconds that faced the other side are counted but left out.
+ */
 export type AngleSummary = {
   seconds: number;
-  side: 'left' | 'right' | 'mixed' | null;
+  side: 'left' | 'right' | null;
+  otherSideSeconds: number;
   knee?: Range;
   hip?: Range;
   ankle?: Range;
@@ -368,14 +384,16 @@ export type AngleSummary = {
   toeSeenShare: number;
 };
 
-export function summarizeAngles(seconds: readonly AngleSecond[]): AngleSummary {
+export function summarizeAngles(all: readonly AngleSecond[]): AngleSummary {
+  const readingsOf = (side: 'left' | 'right') => all.filter((s) => s.side === side).reduce((n, s) => n + s.readings, 0);
+  const side = all.length === 0 ? null : readingsOf('left') >= readingsOf('right') ? 'left' : 'right';
+  const seconds = all.filter((s) => s.side === side);
   const readings = seconds.reduce((n, s) => n + s.readings, 0);
   const weighted = (key: 'heelSeen' | 'toeSeen') => (readings > 0 ? seconds.reduce((n, s) => n + s[key] * s.readings, 0) / readings : NaN);
-  const left = seconds.filter((s) => s.side === 'left').length;
-  const right = seconds.filter((s) => s.side === 'right').length;
   const summary: AngleSummary = {
     seconds: seconds.length,
-    side: seconds.length === 0 ? null : left > right ? 'left' : right > left ? 'right' : 'mixed',
+    side,
+    otherSideSeconds: all.length - seconds.length,
     heelSeenShare: weighted('heelSeen'),
     toeSeenShare: weighted('toeSeen'),
   };
@@ -386,6 +404,7 @@ export function summarizeAngles(seconds: readonly AngleSecond[]): AngleSummary {
   return summary;
 }
 
+/** One per-second row of a run, as exported. */
 export type SpikeSample = {
   /** Seconds since the run started. */
   t: number;

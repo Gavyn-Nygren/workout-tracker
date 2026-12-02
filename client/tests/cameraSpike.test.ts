@@ -14,6 +14,7 @@ import {
   cpuPercent,
   emptyDrops,
   isSettling,
+  mainSide,
   megabytesPerMinute,
   newAngleWindow,
   newCameraWindow,
@@ -306,42 +307,65 @@ describe('joint angles over time', () => {
 
   test("a second's readings: each angle's range, the side most faced, and how often the foot was seen", () => {
     const w = newAngleWindow();
-    for (const knee of [175, 120, 84, 90, 150]) recordAngles(w, reading(knee));
-    recordAngles(w, reading(undefined, { side: 'right', heelSeen: false, toeSeen: true }));
+    for (const knee of [175, 120, 84, 90, 150]) recordAngles(w, reading(knee, { toeSeen: knee > 100 }));
     const second = closeAngleWindow(w)!;
-    assert.equal(second.readings, 6);
+    assert.equal(second.readings, 5);
     assert.equal(second.side, 'left');
+    assert.equal(second.otherSide, 0);
     assert.deepEqual(second.knee, { min: 84, max: 175 });
     assert.deepEqual(second.hip, { min: 74, max: 165 });
     assert.equal(second.ankle, undefined, 'never seen, so left out');
-    assert.equal(second.heelSeen, 5 / 6);
-    assert.equal(second.toeSeen, 1 / 6);
+    assert.equal(second.heelSeen, 1);
+    assert.equal(second.toeSeen, 3 / 5);
+  });
+
+  test("a reading or two of the far leg is left out, so a range is one leg's", () => {
+    // A split squat, left side to the camera: two readings take the rear (right) leg.
+    const w = newAngleWindow();
+    for (let i = 0; i < 8; i++) recordAngles(w, reading(165, { hip: 120 }));
+    recordAngles(w, reading(92, { side: 'right', hip: 178, heelSeen: false }));
+    recordAngles(w, reading(92, { side: 'right', hip: 178, heelSeen: false }));
+    const second = closeAngleWindow(w)!;
+    assert.equal(second.side, 'left');
+    assert.equal(second.readings, 8);
+    assert.equal(second.otherSide, 2);
+    assert.deepEqual(second.knee, { min: 165, max: 165 }, 'not the rear knee’s 92°');
+    assert.deepEqual(second.hip, { min: 120, max: 120 });
+    assert.equal(second.heelSeen, 1);
+  });
+
+  test('on a tie, the side is the latest reading’s', () => {
+    assert.equal(mainSide([reading(170), reading(160, { side: 'right' })]), 'right');
+    assert.equal(mainSide([reading(160, { side: 'right' }), reading(170)]), 'left');
+    assert.equal(mainSide([]), undefined);
   });
 
   test('a second with no pose has no angles', () => {
     assert.equal(closeAngleWindow(newAngleWindow()), undefined);
   });
 
-  test("the big readout's last few seconds: the low and high of an angle", () => {
-    const readings = [reading(170), reading(95), reading(undefined), reading(168)];
-    assert.deepEqual(recentRange(readings, 'knee'), { min: 95, max: 170 });
-    assert.equal(recentRange(readings, 'ankle'), undefined);
-    assert.equal(recentRange([], 'knee'), undefined);
+  test("the big readout's last few seconds: the low and high of an angle, for the side it names", () => {
+    const readings = [reading(170), reading(95), reading(undefined), reading(60, { side: 'right' }), reading(168)];
+    assert.deepEqual(recentRange(readings, 'knee', 'left'), { min: 95, max: 170 }, 'the right leg’s 60° is not the left knee’s');
+    assert.deepEqual(recentRange(readings, 'knee', 'right'), { min: 60, max: 60 });
+    assert.equal(recentRange(readings, 'ankle', 'left'), undefined);
+    assert.equal(recentRange([], 'knee', 'left'), undefined);
   });
 
-  test("a run's angles: the widest range over its seconds, and the foot seen share weighted by readings", () => {
+  test("a run's angles: the side faced most, its widest range, and its foot seen share weighted by readings", () => {
     const summary = summarizeAngles([
-      { readings: 10, side: 'left', knee: { min: 150, max: 176 }, heelSeen: 1, toeSeen: 0.5 },
-      { readings: 5, side: 'left', knee: { min: 82, max: 140 }, ankle: { min: 95, max: 120 }, heelSeen: 0.2, toeSeen: 0.2 },
-      { readings: 5, side: 'right', knee: { min: 90, max: 170 }, heelSeen: 0, toeSeen: 0 },
+      { readings: 10, side: 'left', otherSide: 0, knee: { min: 150, max: 176 }, heelSeen: 1, toeSeen: 0.5 },
+      { readings: 5, side: 'left', otherSide: 0, knee: { min: 82, max: 140 }, ankle: { min: 95, max: 120 }, heelSeen: 0.2, toeSeen: 0.2 },
+      { readings: 5, side: 'right', otherSide: 0, knee: { min: 40, max: 170 }, heelSeen: 0, toeSeen: 0 },
     ]);
-    assert.equal(summary.seconds, 3);
+    assert.equal(summary.seconds, 2);
     assert.equal(summary.side, 'left');
-    assert.deepEqual(summary.knee, { min: 82, max: 176 });
+    assert.equal(summary.otherSideSeconds, 1);
+    assert.deepEqual(summary.knee, { min: 82, max: 176 }, 'the right-side second’s 40° is left out');
     assert.deepEqual(summary.ankle, { min: 95, max: 120 });
     assert.equal(summary.hip, undefined);
-    assert.equal(summary.heelSeenShare, (10 + 1) / 20);
-    assert.equal(summary.toeSeenShare, (5 + 1) / 20);
+    assert.equal(summary.heelSeenShare, (10 + 1) / 15);
+    assert.equal(summary.toeSeenShare, (5 + 1) / 15);
     const none = summarizeAngles([]);
     assert.equal(none.side, null);
     assert.ok(Number.isNaN(none.heelSeenShare));
@@ -349,7 +373,7 @@ describe('joint angles over time', () => {
 
   test("a run summary's angles leave out rests and settling seconds", () => {
     const base = { step: 'Set', drops: emptyDrops() };
-    const angles = (min: number) => ({ readings: 10, side: 'left' as const, knee: { min, max: 175 }, heelSeen: 1, toeSeen: 1 });
+    const angles = (min: number) => ({ readings: 10, side: 'left' as const, otherSide: 0, knee: { min, max: 175 }, heelSeen: 1, toeSeen: 1 });
     const s = summarizeRun([
       { ...base, t: 0, cameraOn: true, settling: true, angles: angles(20) },
       { ...base, t: 1, cameraOn: true, settling: false, angles: angles(85) },
@@ -371,7 +395,7 @@ describe('joint angles over time', () => {
       screen: { orientationMode: 'frame', points: 'auto (buffer)', swapQuarterTurns: false, flipMirror: false, fit: 'cover' },
       events: [],
       recordings: [],
-      samples: [{ t: 1, step: 'Smoke test', drops: emptyDrops(), cameraOn: true, settling: false, angles: { readings: 10, side: 'left', knee: { min: 84, max: 176 }, heelSeen: 1, toeSeen: 0 } }],
+      samples: [{ t: 1, step: 'Smoke test', drops: emptyDrops(), cameraOn: true, settling: false, angles: { readings: 10, side: 'left', otherSide: 0, knee: { min: 84, max: 176 }, heelSeen: 1, toeSeen: 0 } }],
       completed: true,
     });
     assert.deepEqual(report.summary.angles.knee, { min: 84, max: 176 });
