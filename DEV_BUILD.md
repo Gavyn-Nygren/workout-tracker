@@ -131,7 +131,8 @@ G4.2 adds the camera, pose detection and a live skeleton, so it needs a Tracker 
    - **R3 Real session**, about 28 minutes: ten 1-minute sets with the camera off between them.
    - **R4 Battery baseline**, 30 minutes with pose detection off.
 5. **Live sets:** 2-3 sets each of squats, split squats, RDLs, and standing and seated calf raises, side-on. For each set, tap **R0** (1 minute), do the set, and export it: the file records your knee, hip and ankle angles every second, how often your heel and toe were found, and every joint point the model found (about 1 MB).
-   - To check the angles yourself from 3 m, open Settings → **Big angle readout** and pick Knee (squats, split squats), Hip (RDLs) or Ankle (calf raises). It shows the angle now, and below it the low and high over the last 5 seconds, so after each rep the low number is how deep you went. Standing straight reads about 175-180° at the knee and hip.
+   - The three settings you change most sit at the top of the bottom panel when no run is playing: **Model** (Lite, Full, Heavy, or Apple Vision), **Mirror** and **Big angle**. Everything else is under Settings. No setting needs a new build.
+   - To check the angles yourself from 3 m, set **Big angle** and pick Knee (squats, split squats), Hip (RDLs) or Ankle (calf raises). It shows the angle now, and below it the low and high over the last 5 seconds, so after each rep the low number is how deep you went. Standing straight reads about 175-180° at the knee and hip.
    - Watch whether the heel and toe dots stay on your foot.
    - If you find a way to prop the phone with the back camera facing you, one R0 that way also checks the tripod setup. It's optional.
 6. Put the exported files on the PC and tell me where they are. I'll read them and propose the targets.

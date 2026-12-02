@@ -222,8 +222,54 @@ export function SpikeControls(props: {
     { value: 'off', label: 'Off' },
   ] as const;
 
+  // The pose engine as one choice: MediaPipe's three models, or Apple Vision.
+  const poseModel: QuickModel = config.engine === 'vision' ? 'vision' : config.model;
+  const setPoseModel = (value: QuickModel) => onConfig(value === 'vision' ? { ...config, engine: 'vision' } : { ...config, engine: 'mediapipe', model: value });
+
   return (
     <View style={[styles.panel, { backgroundColor: PANEL }]}>
+      {/* The settings changed most, without opening Settings. Hidden during a run, so the panel stays small and off the legs. */}
+      {!run && (
+        <View style={styles.quick}>
+          <QuickRow label="Model">
+            <SegmentedControl
+              label="Pose model"
+              options={[
+                { value: 'lite', label: 'Lite' },
+                { value: 'full', label: 'Full' },
+                { value: 'heavy', label: 'Heavy' },
+                { value: 'vision', label: 'Vision', accessibilityLabel: 'Apple Vision' },
+              ]}
+              value={poseModel}
+              onChange={setPoseModel}
+            />
+          </QuickRow>
+          <QuickRow label="Mirror">
+            <SegmentedControl
+              label="Skeleton mirror"
+              options={[
+                { value: 'auto', label: 'As camera' },
+                { value: 'flipped', label: 'Flipped' },
+              ]}
+              value={overlay.flipMirror ? 'flipped' : 'auto'}
+              onChange={(v) => onOverlay({ ...overlay, flipMirror: v === 'flipped' })}
+            />
+          </QuickRow>
+          <QuickRow label="Big angle">
+            <SegmentedControl
+              label="Big angle readout"
+              options={[
+                { value: 'off', label: 'Off' },
+                { value: 'knee', label: 'Knee' },
+                { value: 'hip', label: 'Hip' },
+                { value: 'ankle', label: 'Ankle' },
+              ]}
+              value={props.bigAngle}
+              onChange={props.onBigAngle}
+            />
+          </QuickRow>
+        </View>
+      )}
       {run ? (
         <Button title={`Stop ${run.preset.id} (saves what it has)`} variant="destructive" size="sm" onPress={props.onStopRun} />
       ) : (
@@ -492,6 +538,20 @@ function angleLine(angles: RunSummary['angles'] | undefined): string {
   return parts.length > 0 ? ` ${parts.join(', ').replace(/^./, (c) => c.toUpperCase())}.` : '';
 }
 
+type QuickModel = 'lite' | 'full' | 'heavy' | 'vision';
+
+/** A quick setting: a short label beside its control, on one line. */
+function QuickRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <View style={styles.quickRow}>
+      <AppText variant="caption" tone="secondary" style={styles.quickLabel} maxFontSizeMultiplier={1.4}>
+        {label}
+      </AppText>
+      <View style={styles.flex}>{children}</View>
+    </View>
+  );
+}
+
 function Setting({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <View style={styles.setting}>
@@ -515,6 +575,9 @@ const styles = StyleSheet.create({
   setting: { gap: spacing.xxs },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   flex: { flex: 1 },
+  quick: { gap: spacing.xs, marginBottom: spacing.xs },
+  quickRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  quickLabel: { width: 64 },
   big: { alignItems: 'center', paddingVertical: spacing.xs, gap: spacing.xxs },
   bigNow: { fontSize: 96, lineHeight: 104, fontWeight: '700', color: '#FFFFFF' },
   bigRange: { fontSize: 56, lineHeight: 62, fontWeight: '600', color: '#FFFFFF' },
