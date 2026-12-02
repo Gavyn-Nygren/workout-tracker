@@ -4,7 +4,7 @@ Work goals for building the Exercise Tracker. [exercise-tracker-draft.md](exerci
 
 **Priority: get the look right first, then add functionality.** Phases 0-2 build every screen with fake data so the design can be reviewed and approved on an iPhone before any real logic exists.
 
-**Current goal:** G4.2 (camera stack spike), on the `g4.2-spike` branch. The camera, pose plugin and spike screen are built, and Tracker Dev build 2 is installed (2026-11-17). A second whole-codebase bug review is done and fixed; none of it needs a new build. Next the owner runs the spike ([DEV_BUILD.md](DEV_BUILD.md) step 10), R0 first, and the exported numbers set the targets. Still waiting for the owner's phone checks: G4.1 (DEV_BUILD.md step 9 and the codebase-review fixes) and the cycle editor (G3.7); build 2 carries all of them. The G3.13 starter programs are waiting for the owner's review (`CONTENT_REVIEW.md`).
+**Current goal:** G4.2 (camera stack spike), on the `g4.2-spike` branch. The camera, pose plugin and spike screen are built. Build 2's download expired (EAS keeps it 14 days) before it was installed, so the owner makes build 3 from the same native code (2026-12-01). A second whole-codebase bug review is done and fixed; none of it needs a new build. Next the owner runs the spike ([DEV_BUILD.md](DEV_BUILD.md) step 10), R0 first, and the exported numbers set the targets. Still waiting for the owner's phone checks: G4.1 (DEV_BUILD.md step 9 and the codebase-review fixes) and the cycle editor (G3.7); build 2 carries all of them. The G3.13 starter programs are waiting for the owner's review (`CONTENT_REVIEW.md`).
 
 ## How we work
 
@@ -524,8 +524,8 @@ Everything works on one phone, offline, with no server.
     - *Screens now read link params through one hook, `useRouteParams`, and a test keeps it that way: a link with a repeated key crashed the workout summary and showed "not found" elsewhere.*
   - *The fixes were then checked by four more reviewers. They found seven small slips, all fixed (1831 tests): a set change that kept the set count wasn't listed in "Update your plan?"; PREVIOUS could turn a drop set into an assisted one; Finish could be blocked by an old set in a reopened workout; and in the spike, a run cut short could be overwritten by the next run, a stale skeleton or angle line could linger after the camera stopped, and two report labels could mislead.*
   - *Left as they are: a reopened workout that is also the one being progressed from (no realistic case found), un-checking a set leaves its rest running (the spec doesn't say), and two more lint notes of a kind the Bodyweight screen already had.*
-  - *Expo has published patch updates for 18 SDK 58 packages since build 2. They change native code, so they wait for the next build.*
-- [x] Owner: Tracker Dev build 2 is made and installed (2026-11-17).
+  - *Expo has published updates for 18 SDK 58 packages since build 2. They change native code, so they wait for the first build after the spike, not build 3, so the spike measures the stack CI checked.*
+- [ ] Owner: Tracker Dev build 3, installed the same day (DEV_BUILD.md step 10). *Build 2 (2026-11-09) was never installed, and expo.dev deleted its download on 2026-11-23. The phone was still on build 1, which the camera spike screen now says in a "Details:" line.*
 - [ ] Owner: R0 first, then R1-R4 and live sets of each movement family (DEV_BUILD.md step 10), exporting each run. While there, the phone checks from the review:
   - *On any screen, date labels read right ("Today", weekdays, history months).*
   - *PREVIOUS on a bodyweight exercise after an Assisted set; Finish with an exercise skipped; Finish then the summary opens without a "No workout in progress" flash.*

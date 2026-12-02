@@ -97,13 +97,15 @@ This is the G4.1 check: everything from before should still work, and these thin
 
 ## 10. The camera spike (G4.2)
 
-G4.2 adds the camera, pose detection and a live skeleton, so it needs **build 2** of Tracker Dev. Until it's installed, Profile → Developer → Camera spike says it needs the new build, and everything else works as before (Expo Go too).
+G4.2 adds the camera, pose detection and a live skeleton, so it needs a Tracker Dev build made for G4.2 (build 3: build 2's download expired before it was installed). Until it's installed, Profile → Developer → Camera spike says it needs the new build, and everything else works as before (Expo Go too).
 
-### Make and install build 2
+### Make and install the camera build
+
+**Install it the same day.** expo.dev deletes a build's download 14 days after it's made. Once installed, the app keeps working; only the download goes. If Camera spike still says it needs the new build, the line starting "Details:" says why.
 
 1. In VS Code, check the bottom-left corner says the branch **g4.2-spike** (the camera code lives there until the spike is done).
-2. In the `client` terminal, run `eas build --profile development --platform ios` again. Answer as in step 6: reuse the certificate and the profile. A GitHub Mac has already compiled this exact code, so the build should go through; it takes longer than build 1 because of the pose library.
-3. Install it as in step 7 (scan the QR code, tap Install). It replaces build 1 and keeps the app's data. Developer Mode is already on.
+2. In the `client` terminal (`cd C:\Users\gjnyg\workout-tracker\client`), run `eas build --profile development --platform ios` again. Answer as in step 6: reuse the certificate and the profile. A GitHub Mac has already compiled this exact code, so the build should go through; it takes longer than build 1 because of the pose library.
+3. Install it as in step 7 (scan the QR code, tap Install). It replaces the Tracker Dev on the phone and keeps the app's data. Developer Mode is already on.
 4. Run `npm start` and open Tracker Dev as in step 8.
 
 ### Set up once
